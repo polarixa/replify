@@ -1,7 +1,6 @@
 package replify
 
 import (
-	"errors"
 	"fmt"
 	"io"
 	"maps"
@@ -72,15 +71,14 @@ func (w *wrapper) Error() string {
 // Returns:
 //   - The underlying cause of the error, which can be another error or the original error.
 func (w *wrapper) Cause() error {
-	// prevent nil pointer dereference
-	// then just leave it as empty string
-	base := errors.New("")
+	// Return an untyped nil when there is no error so that callers
+	// can rely on the standard `err != nil` check.
 	if !w.Available() {
-		return base
+		return nil
 	}
 	w.autoAdjust() // ensure auto-adjustment of the error chain before retrieving the cause
 	if w.errors == nil {
-		return base
+		return nil
 	}
 
 	// Traverse through wrapped errors.
@@ -92,7 +90,7 @@ func (w *wrapper) Cause() error {
 		visited[cause] = true
 		if err, ok := cause.(interface{ Cause() error }); ok {
 			next := err.Cause()
-			if next == cause { // Prevent self-reference
+			if next == nil || next == cause { // Keep the deepest non-nil cause; prevent self-reference
 				break
 			}
 			cause = next
