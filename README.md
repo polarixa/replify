@@ -2395,7 +2395,7 @@ replify has no required configuration files or environment variables. Defaults a
 <details>
 <summary><strong>HTTP status codes reference</strong></summary>
 
-Full reference: [docs/HTTP_STATUS_CODES_REFERENCE.md](docs/HTTP_STATUS_CODES_REFERENCE.md).
+Full reference: [docs/api/http-status-codes.md](docs/api/http-status-codes.md).
 
 **Common API scenarios**
 
