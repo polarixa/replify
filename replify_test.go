@@ -1,6 +1,8 @@
 package replify_test
 
 import (
+	"errors"
+	"fmt"
 	"sync"
 	"testing"
 
@@ -45,5 +47,20 @@ func TestWrapper_Cause_NilWhenNoError(t *testing.T) {
 
 	if err := w.Cause(); err != nil {
 		t.Fatalf("Cause() = %#v, want nil", err)
+	}
+}
+
+// TestWrapper_Cause_UnwrapsStandardErrors ensures Cause traverses errors
+// wrapped with fmt.Errorf("%w") so errors.Is works on the result.
+func TestWrapper_Cause_UnwrapsStandardErrors(t *testing.T) {
+	t.Parallel()
+
+	target := errors.New("target")
+	w := replify.New().
+		WithStatusCode(500).
+		WithErrorAck(fmt.Errorf("context: %w", target))
+
+	if !errors.Is(w.Cause(), target) {
+		t.Fatalf("errors.Is(Cause(), target) = false; Cause() = %v", w.Cause())
 	}
 }
