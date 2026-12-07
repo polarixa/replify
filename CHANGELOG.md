@@ -7,7 +7,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 Releases are cut from `master` and tagged `vMAJOR.MINOR.PATCH`. Pre-releases use
 `vMAJOR.MINOR.PATCH-beta.N` or `vMAJOR.MINOR.PATCH-rc.N`; the version scheme is
-documented in [`docs/RELEASE.md`](docs/RELEASE.md).
+documented in [`docs/development/release.md`](docs/development/release.md).
 
 **Breaking changes** are marked with a bold `Breaking:` prefix and always state what
 changed, who is affected, and the required migration. A release entry that only
