@@ -1,6 +1,7 @@
 package replify
 
 import (
+	"errors"
 	"fmt"
 	"io"
 	"maps"
@@ -88,15 +89,20 @@ func (w *wrapper) Cause() error {
 	cause := w.errors
 	for cause != nil && !visited[cause] {
 		visited[cause] = true
-		if err, ok := cause.(interface{ Cause() error }); ok {
-			next := err.Cause()
-			if next == nil || next == cause { // Keep the deepest non-nil cause; prevent self-reference
+		// Prefer standard Go unwrapping (fmt.Errorf %w, errors.Join single chains, ...).
+		next := errors.Unwrap(cause)
+		if next == nil {
+			// Fall back to the pkg/errors style Cause() for backward compatibility.
+			c, ok := cause.(interface{ Cause() error })
+			if !ok {
 				break
 			}
-			cause = next
-		} else {
+			next = c.Cause()
+		}
+		if next == nil || next == cause { // Keep the deepest non-nil cause; prevent self-reference
 			break
 		}
+		cause = next
 	}
 	return cause
 }
