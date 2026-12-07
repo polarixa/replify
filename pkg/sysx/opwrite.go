@@ -6,6 +6,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"sync"
 )
 
 // NewSafeFileWriter creates a SafeFileWriter targeting path with the default
@@ -320,8 +321,9 @@ func AppendBytes(path string, data []byte) error {
 
 // AppendOrWriteBytes writes data to path using the following strategy:
 //
-//   - If the file does not exist or is empty, data is written atomically via
-//     the temp-file-and-rename pattern (same as [AtomicWriteBytes]).
+//   - If the file does not exist or is empty, data is written without a
+//     separator. The file is opened with O_CREATE|O_APPEND, so concurrent
+//     callers on a new path never overwrite each other (no temp-and-rename).
 //   - If the file already exists and contains data, sep followed by data is
 //     appended, so the caller can choose a suitable record separator (e.g. "\n"
 //     for JSON-Lines / NDJSON, "\n---\n" for human-readable multi-entry logs).
@@ -349,26 +351,33 @@ func AppendOrWriteBytes(path string, data, sep []byte) error {
 	if err := CreateDir(dir); err != nil {
 		return fmt.Errorf("sysx: AppendOrWriteBytes: mkdir %q: %w", dir, err)
 	}
-	info, err := os.Stat(path)
-	if err == nil && info.Size() > 0 {
-		// File exists and is non-empty — open for append.
-		f, err := os.OpenFile(path, os.O_APPEND|os.O_WRONLY, 0o644)
-		if err != nil {
-			return fmt.Errorf("sysx: AppendOrWriteBytes: open %q: %w", path, err)
-		}
-		defer f.Close()
-		if len(sep) > 0 {
-			if _, err := f.Write(sep); err != nil {
-				return fmt.Errorf("sysx: AppendOrWriteBytes: write sep to %q: %w", path, err)
-			}
-		}
-		if _, err := f.Write(data); err != nil {
-			return fmt.Errorf("sysx: AppendOrWriteBytes: write data to %q: %w", path, err)
-		}
-		return nil
+	unlock := lockAppendPath(path)
+	defer unlock()
+	// O_CREATE|O_APPEND never replaces an existing file, so concurrent
+	// writers to a brand-new path cannot overwrite each other.
+	f, err := os.OpenFile(path, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o644)
+	if err != nil {
+		return fmt.Errorf("sysx: AppendOrWriteBytes: open %q: %w", path, err)
 	}
-	// File does not exist or is empty — write atomically.
-	return AtomicWriteBytes(path, data)
+	info, err := f.Stat()
+	if err != nil {
+		f.Close()
+		return fmt.Errorf("sysx: AppendOrWriteBytes: stat %q: %w", path, err)
+	}
+	// Single write (separator + data) so the record lands contiguously.
+	buf := data
+	if info.Size() > 0 && len(sep) > 0 {
+		buf = make([]byte, 0, len(sep)+len(data))
+		buf = append(append(buf, sep...), data...)
+	}
+	if _, err := f.Write(buf); err != nil {
+		f.Close()
+		return fmt.Errorf("sysx: AppendOrWriteBytes: write to %q: %w", path, err)
+	}
+	if err := f.Close(); err != nil {
+		return fmt.Errorf("sysx: AppendOrWriteBytes: close %q: %w", path, err)
+	}
+	return nil
 }
 
 // AppendString appends content to the file at path, creating it with
@@ -396,9 +405,9 @@ func AppendString(path string, content string) error {
 // [io.Reader] so arbitrarily large payloads are never fully buffered in
 // memory.
 //
-//   - If the file does not exist or is empty, src is written atomically via
-//     the temp-file-and-rename pattern so readers never observe a partial
-//     write.
+//   - If the file does not exist or is empty, src is written without a
+//     separator. The file is opened with O_CREATE|O_APPEND, so concurrent
+//     callers on a new path never overwrite each other (no temp-and-rename).
 //   - If the file already exists and contains data, sep followed by the bytes
 //     from src is appended. The OS-level O_APPEND flag ensures concurrent
 //     appenders from separate processes do not interleave partial writes.
@@ -426,51 +435,47 @@ func AppendOrCopyFrom(path string, src io.Reader, sep []byte) error {
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		return fmt.Errorf("sysx: AppendOrCopyFrom: mkdir %q: %w", dir, err)
 	}
-	info, err := os.Stat(path)
-	if err == nil && info.Size() > 0 {
-		// File exists and is non-empty — open for append.
-		f, err := os.OpenFile(path, os.O_APPEND|os.O_WRONLY, 0o644)
-		if err != nil {
-			return fmt.Errorf("sysx: AppendOrCopyFrom: open %q: %w", path, err)
-		}
-		defer f.Close()
-		if len(sep) > 0 {
-			if _, err := f.Write(sep); err != nil {
-				return fmt.Errorf("sysx: AppendOrCopyFrom: write sep to %q: %w", path, err)
-			}
-		}
-		if _, err := io.Copy(f, src); err != nil {
-			return fmt.Errorf("sysx: AppendOrCopyFrom: copy to %q: %w", path, err)
-		}
-		return nil
-	}
-	// File does not exist or is empty — write atomically via temp-rename.
-	tmp, err := os.CreateTemp(dir, ".tmp_atomic_*")
+	unlock := lockAppendPath(path)
+	defer unlock()
+	// O_CREATE|O_APPEND never replaces an existing file, so concurrent
+	// writers to a brand-new path cannot overwrite each other.
+	f, err := os.OpenFile(path, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o644)
 	if err != nil {
-		return fmt.Errorf("sysx: AppendOrCopyFrom: create temp in %q: %w", dir, err)
+		return fmt.Errorf("sysx: AppendOrCopyFrom: open %q: %w", path, err)
 	}
-	tmpPath := tmp.Name()
-	_, copyErr := io.Copy(tmp, src)
-	closeErr := tmp.Close()
-	if copyErr != nil || closeErr != nil {
-		os.Remove(tmpPath)
-		if copyErr != nil {
-			return fmt.Errorf("sysx: AppendOrCopyFrom: write temp: %w", copyErr)
-		}
-		return fmt.Errorf("sysx: AppendOrCopyFrom: close temp: %w", closeErr)
+	info, err := f.Stat()
+	if err != nil {
+		f.Close()
+		return fmt.Errorf("sysx: AppendOrCopyFrom: stat %q: %w", path, err)
 	}
-	if err := renameReplace(tmpPath, path); err != nil {
-		if os.IsExist(err) {
-			os.Remove(path)
-			if err2 := os.Rename(tmpPath, path); err2 != nil {
-				os.Remove(tmpPath)
-				return fmt.Errorf("sysx: AppendOrCopyFrom: rename %q→%q: %w", tmpPath, path, err2)
-			}
-		} else {
-			os.Remove(tmpPath)
-			return fmt.Errorf("sysx: AppendOrCopyFrom: rename %q→%q: %w", tmpPath, path, err)
+	if info.Size() > 0 && len(sep) > 0 {
+		if _, err := f.Write(sep); err != nil {
+			f.Close()
+			return fmt.Errorf("sysx: AppendOrCopyFrom: write sep to %q: %w", path, err)
 		}
 	}
-	_ = os.Chmod(path, 0o644)
+	if _, err := io.Copy(f, src); err != nil {
+		f.Close()
+		return fmt.Errorf("sysx: AppendOrCopyFrom: copy to %q: %w", path, err)
+	}
+	if err := f.Close(); err != nil {
+		return fmt.Errorf("sysx: AppendOrCopyFrom: close %q: %w", path, err)
+	}
 	return nil
+}
+
+// appendLocks serializes in-process appenders per destination so the
+// "is the file empty?" check and the following write form one critical
+// section; otherwise the separator decision could race with another writer.
+var appendLocks sync.Map // map[string]*sync.Mutex
+
+func lockAppendPath(path string) (unlock func()) {
+	key := path
+	if abs, err := filepath.Abs(path); err == nil {
+		key = abs
+	}
+	m, _ := appendLocks.LoadOrStore(key, &sync.Mutex{})
+	mu := m.(*sync.Mutex)
+	mu.Lock()
+	return mu.Unlock
 }
