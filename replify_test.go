@@ -33,3 +33,17 @@ func TestRespond_ConcurrentSafety(t *testing.T) {
 	}
 	wg.Wait()
 }
+
+// TestWrapper_Cause_NilWhenNoError is a regression test ensuring Cause returns
+// an untyped nil (not a non-nil empty error) when no error is attached.
+func TestWrapper_Cause_NilWhenNoError(t *testing.T) {
+	t.Parallel()
+
+	w := replify.New().
+		WithHeader(replify.OK).
+		WithMessage("success")
+
+	if err := w.Cause(); err != nil {
+		t.Fatalf("Cause() = %#v, want nil", err)
+	}
+}
