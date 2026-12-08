@@ -353,8 +353,9 @@ func (w *wrapper) DecompressSafe() *wrapper {
 // for asynchronous processing of the response body.
 // If the body is not present, it returns an empty channel.
 // The streaming is done in a separate goroutine to avoid blocking the main execution flow.
-// The body data is chunked into smaller parts using the `Chunk` function, which
-// splits the response data into manageable segments for efficient streaming.
+// Only the body is streamed, never the full response envelope. []byte and string
+// bodies are streamed as-is; any other value is streamed as its JSON encoding.
+// The body reference is read under the wrapper's read lock.
 //
 // Returns:
 //   - A channel of byte slices that streams the body data.
@@ -366,17 +367,37 @@ func (w *wrapper) DecompressSafe() *wrapper {
 // If the body is not present, it returns an empty channel.
 func (w *wrapper) Stream() <-chan []byte {
 	ch := make(chan []byte, 1)
-	if !w.IsBodyPresent() {
+	if w == nil {
+		close(ch)
+		return ch
+	}
+	// Take a reference to the body under the read lock and release it
+	// immediately; serialization and chunking happen outside the lock.
+	w.mu.RLock()
+	body := w.data
+	w.mu.RUnlock()
+
+	if common.IsEmptyValue(reflect.ValueOf(body)) {
+		close(ch)
 		return ch
 	}
 	go func() {
 		defer close(ch)
-		// Chunk the response data into smaller parts.
-		// This is useful for streaming large responses in smaller segments.
-		// We will use the Chunk function to split the response data into manageable chunks.
-		chunks := chunk(w.Respond())
-		for _, chunk := range chunks {
-			ch <- chunk
+		var raw []byte
+		switch v := body.(type) {
+		case []byte:
+			raw = v
+		case string:
+			raw = []byte(v)
+		default:
+			b, err := encoding.MarshalJSON(v)
+			if err != nil {
+				return
+			}
+			raw = b
+		}
+		for _, c := range chunk(raw) {
+			ch <- c
 		}
 	}()
 	return ch

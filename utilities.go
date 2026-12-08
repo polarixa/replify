@@ -84,15 +84,10 @@ func decompress(data string) any {
 	return result
 }
 
-// chunk takes a response represented as a map and returns a slice of byte slices,
-// where each byte slice is a chunk of the JSON representation of the response.
-// This is useful for streaming large responses in smaller segments.
-// If the JSON encoding fails, it returns nil.
-func chunk(data map[string]any) [][]byte {
-	_bytes, err := encoding.MarshalJSON(data)
-	if err != nil {
-		return nil
-	}
+// chunk splits data into independent copies of at most defaultChunkSize bytes
+// each. This is useful for streaming large payloads in smaller segments.
+// It returns nil for empty input.
+func chunk(_bytes []byte) [][]byte {
 	var chunks [][]byte
 	for i := 0; i < len(_bytes); i += defaultChunkSize {
 		end := i + defaultChunkSize
