@@ -10,6 +10,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/polarixa/replify/pkg/conv"
 	"github.com/polarixa/replify/pkg/encoding"
 	"github.com/polarixa/replify/pkg/strchain"
 	"github.com/polarixa/replify/pkg/translit"
@@ -310,15 +311,24 @@ func sseValidUTF8(s string) string {
 	return strings.ToValidUTF8(s, "�")
 }
 
-// ssePayload resolves a data value into the text of the data field.
+// ssePayload resolves a data value into the text of the data field. Strings, []byte and the
+// basic scalar types (bool, integers, floats) are converted with [conv.String], so they are
+// written as plain text; everything else is JSON-encoded. conv.String is deliberately not used
+// for maps, slices, structs, times or errors: it would render them with fmt ("map[a:1]")
+// instead of JSON.
 func ssePayload(v any) (string, bool, error) {
 	switch d := v.(type) {
 	case nil:
 		return "", false, nil
-	case string:
-		return d, true, nil
-	case []byte:
-		return string(d), true, nil
+	case string, []byte, bool,
+		int, int8, int16, int32, int64,
+		uint, uint8, uint16, uint32, uint64,
+		float32, float64:
+		s, err := conv.String(d)
+		if err != nil {
+			return "", false, fmt.Errorf("replify: SSE data cannot be converted to text: %w", err)
+		}
+		return s, true, nil
 	}
 	b, err := encoding.MarshalJSON(v)
 	if err != nil {

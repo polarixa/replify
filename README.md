@@ -1548,7 +1548,7 @@ The envelope is a snapshot taken when the stream opens.
 
 **ASCII output (opt-in).** The stream is UTF-8 and is not altered by default. For consumers that need plain ASCII, call `WithTransliteration()` on an event: the event name, id, comment and string or `[]byte` data are transliterated with `pkg/translit` (`"xin chào"` becomes `"xin chao"`, unmapped characters are dropped). JSON-encoded data and the envelope are not transliterated, because a replacement could break the JSON.
 
-**Event encoding.** Fields are `id`, `event`, `data`, `retry` and `comment`. `data` strings and `[]byte` are written as-is, `nil` writes nothing, anything else is JSON; multi-line data (`\n`, `\r\n`, `\r`) becomes one `data:` line per line. An `event` or `id` containing a line break (or an `id` containing NUL) is rejected with `ErrSSEInvalidField` (status 400) so a caller cannot inject fields; multi-line comments are split into one `:` line each; `retry <= 0` is ignored. Each event is a single `Write` followed by a flush.
+**Event encoding.** Fields are `id`, `event`, `data`, `retry` and `comment`. `data` strings, `[]byte` and basic scalars (bool, integers, floats; converted with `pkg/conv`) are written as plain text, `nil` writes nothing, anything else is JSON; multi-line data (`\n`, `\r\n`, `\r`) becomes one `data:` line per line. An `event` or `id` containing a line break (or an `id` containing NUL) is rejected with `ErrSSEInvalidField` (status 400) so a caller cannot inject fields; multi-line comments are split into one `:` line each; `retry <= 0` is ignored. Each event is a single `Write` followed by a flush.
 
 **Status, headers, disconnects**
 

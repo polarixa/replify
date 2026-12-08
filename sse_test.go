@@ -106,6 +106,12 @@ func TestSSEEvent_Encode_Table(t *testing.T) {
 			N int `json:"n"`
 		}{5}), "data: {\"n\":5}\n\n"},
 		{"bytes", replify.NewSSEEvent().WithData([]byte("raw")), "data: raw\n\n"},
+		{"int", replify.NewSSEEvent().WithData(42), "data: 42\n\n"},
+		{"negative int64", replify.NewSSEEvent().WithData(int64(-3)), "data: -3\n\n"},
+		{"uint8", replify.NewSSEEvent().WithData(uint8(9)), "data: 9\n\n"},
+		{"bool", replify.NewSSEEvent().WithData(true), "data: true\n\n"},
+		{"float", replify.NewSSEEvent().WithData(1.5), "data: 1.5\n\n"},
+		{"slice stays JSON", replify.NewSSEEvent().WithData([]int{1, 2}), "data: [1,2]\n\n"},
 		{"nil data, event only", replify.NewSSEEvent().WithEvent("ping"), "event: ping\n\n"},
 		{"comment only", replify.NewSSEEvent().WithComment("keep-alive"), ": keep-alive\n\n"},
 		{"empty comment", replify.NewSSEEvent().WithComment(""), ":\n\n"},
