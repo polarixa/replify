@@ -24,7 +24,15 @@ reorganises files internally is not marked as breaking.
 
 ## [Unreleased]
 
-- No unreleased changes since `v1.0.59`.
+### Added
+
+- Added Server-Sent Events support: `SSEEvent` (`id`, `event`, `data`, `retry`, `comment`, with a WHATWG-compliant
+  `Encode`), `wrapper.SSE`, `SSEWriter` (`Open`, `Send`, `Stream`, `WithEnvelope`, `WithKeepAliveHeader`,
+  `WithoutAccelBuffering`, `WithWriteTimeout`), `wrapper.WriteSSE`, and the generic `SSEStream`. Events are flushed
+  one by one through `http.ResponseController`, the stream stops on context cancellation or a write error, and the
+  replify envelope can be sent once (default), never, or with every event. Added `MediaTypeTextEventStream`,
+  `HeaderXAccelBuffering`, `ErrSSEInvalidField`, `ErrSSENotStreamable`, `ErrSSENotOpen` and `ErrSSEFlushUnsupported`.
+  The change is additive and uses only the standard library.
 
 ## [v1.0.59] - 2026-12-08
 
