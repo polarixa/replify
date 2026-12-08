@@ -3,8 +3,11 @@ package replify
 import (
 	"errors"
 	"fmt"
+	"net/http"
 	"strconv"
 	"strings"
+	"sync"
+	"time"
 
 	"github.com/polarixa/replify/pkg/encoding"
 )
@@ -12,6 +15,19 @@ import (
 // ErrSSEInvalidField is returned (wrapped) when an [SSEEvent] cannot be encoded safely: an
 // event name or id containing a line break, an id containing NUL, or an event with no fields.
 var ErrSSEInvalidField = errors.New("replify: invalid SSE event field")
+
+// ErrSSEFlushUnsupported is returned by [SSEWriter.Open] when the [http.ResponseWriter] (and
+// anything it wraps through Unwrap) cannot flush. Nothing has been written to the response when
+// it is returned, so the handler can still answer with a normal response.
+var ErrSSEFlushUnsupported = errors.New("replify: http.ResponseWriter does not support flushing, SSE needs it")
+
+// ErrSSENotStreamable is returned (wrapped, with the status code) by [SSEWriter.Open] when the
+// wrapper does not describe a successful response. In that case the normal replify JSON
+// response has been written instead and no stream was started.
+var ErrSSENotStreamable = errors.New("replify: wrapper status is not streamable, JSON response written instead")
+
+// ErrSSENotOpen is returned by [SSEWriter.Send] before [SSEWriter.Open] succeeded.
+var ErrSSENotOpen = errors.New("replify: SSE stream is not open")
 
 // SSEEvent is a single Server-Sent Events message, as defined by the WHATWG HTML Living
 // Standard ("Server-sent events"). It supports the standard fields id, event, data, retry and
@@ -240,4 +256,209 @@ func ssePayload(v any) (string, bool, error) {
 		return "", false, fmt.Errorf("replify: SSE data cannot be marshaled: %w", err)
 	}
 	return string(b), true, nil
+}
+
+// SSEWriter streams [SSEEvent] values to an [http.ResponseWriter]. It is created by
+// [wrapper.SSE], opened with [SSEWriter.Open], and fed with [SSEWriter.Send] or
+// [SSEWriter.Stream]. Each event is written with a single Write call and flushed immediately.
+//
+// A SSEWriter serializes its own writes with a mutex, so Send may be called from several
+// goroutines, but the order of events is then up to the caller. Configure it before Open.
+type SSEWriter struct {
+	w *wrapper
+
+	mu           sync.Mutex
+	rw           http.ResponseWriter
+	rc           *http.ResponseController
+	opened       bool
+	keepAlive    bool          // also set "Connection: keep-alive" (HTTP/1.x only)
+	noAccel      bool          // do NOT set "X-Accel-Buffering: no"
+	writeTimeout time.Duration // per-event write deadline; 0 clears the server's deadline on Open
+}
+
+// SSE creates an [SSEWriter] that streams on behalf of this wrapper: its status decides
+// whether a stream may start, and its metadata headers are sent with the stream.
+//
+// Returns:
+//   - A new [SSEWriter], or nil when the wrapper is not available (a nil writer is safe to use;
+//     its methods return [ErrSSENotStreamable]).
+//
+// Example:
+//
+//	s := replify.New().OK().WithMessage("Streaming").SSE()
+//	if err := s.Open(rw); err != nil {
+//	    return
+//	}
+//	_ = s.Send(replify.NewSSEEvent().WithEvent("token").WithData("Hello"))
+func (w *wrapper) SSE() *SSEWriter {
+	if !w.Available() {
+		return nil
+	}
+	return &SSEWriter{w: w}
+}
+
+// WithKeepAliveHeader also sends "Connection: keep-alive". It is off by default because the
+// header is connection-specific and forbidden in HTTP/2, where Go's server would drop it, and
+// because HTTP/1.1 connections are persistent anyway. Enable it for HTTP/1.0 clients or proxies.
+func (s *SSEWriter) WithKeepAliveHeader() *SSEWriter {
+	if s != nil {
+		s.keepAlive = true
+	}
+	return s
+}
+
+// WithoutAccelBuffering stops [SSEWriter.Open] from sending "X-Accel-Buffering: no", the header
+// that tells nginx not to buffer the stream.
+func (s *SSEWriter) WithoutAccelBuffering() *SSEWriter {
+	if s != nil {
+		s.noAccel = true
+	}
+	return s
+}
+
+// WithWriteTimeout sets a deadline applied before every event is written, using
+// [http.ResponseController.SetWriteDeadline]. When it is not set (the default), Open clears the
+// server's WriteTimeout for this response so a long-lived stream is not cut off. Writers that do
+// not support deadlines are ignored silently.
+func (s *SSEWriter) WithWriteTimeout(d time.Duration) *SSEWriter {
+	if s != nil && d > 0 {
+		s.writeTimeout = d
+	}
+	return s
+}
+
+// Open validates the wrapper, sets the stream headers, writes status 200 and flushes, so that
+// the client sees the stream open before the first event.
+//
+// Headers: "Content-Type: text/event-stream; charset=utf-8", "Cache-Control: no-cache",
+// "X-Accel-Buffering: no" (see [SSEWriter.WithoutAccelBuffering]), optionally "Connection:
+// keep-alive" (see [SSEWriter.WithKeepAliveHeader]), plus the wrapper's metadata headers.
+// "Content-Length" is never set. All are applied before the first write.
+//
+// The status of a stream is always 200 (EventSource accepts nothing else and the status cannot
+// change after the headers are flushed). If the wrapper is not a 2xx response, or is 204, Open
+// writes the normal replify JSON response instead and returns [ErrSSENotStreamable].
+//
+// Open returns [ErrSSEFlushUnsupported], before writing anything, if the writer cannot flush.
+// Calling Open again on an open stream is a no-op.
+func (s *SSEWriter) Open(rw http.ResponseWriter) error {
+	if s == nil || !s.w.Available() {
+		return ErrSSENotStreamable
+	}
+	if rw == nil {
+		return fmt.Errorf("replify: SSE requires a non-nil http.ResponseWriter")
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.opened {
+		return nil
+	}
+	if !s.w.IsSuccess() || s.w.EqualHeader(NoContent) {
+		code := s.w.StatusCode()
+		s.w.WriteJSON(rw)
+		return fmt.Errorf("%w: status %d", ErrSSENotStreamable, code)
+	}
+	if !sseCanFlush(rw) {
+		return ErrSSEFlushUnsupported
+	}
+
+	h := rw.Header()
+	h.Del(HeaderContentLength.String())
+	h.Set(HeaderContentType.String(), MediaTypeTextEventStream.String())
+	h.Set(HeaderCacheControl.String(), "no-cache")
+	if s.keepAlive {
+		h.Set(HeaderConnection.String(), "keep-alive")
+	}
+	if !s.noAccel {
+		h.Set(HeaderXAccelBuffering.String(), "no")
+	}
+	s.w.attachMetadata(rw)
+
+	rc := http.NewResponseController(rw)
+	if s.writeTimeout == 0 {
+		_ = rc.SetWriteDeadline(time.Time{}) // lift the server's WriteTimeout for this stream
+	}
+	rw.WriteHeader(http.StatusOK)
+	if err := rc.Flush(); err != nil {
+		return fmt.Errorf("replify: SSE flush failed: %w", err)
+	}
+	s.rw, s.rc, s.opened = rw, rc, true
+	return nil
+}
+
+// Send encodes one event, writes it with a single Write call and flushes. It returns the encode
+// error (the stream is left untouched), or the write/flush error, which usually means that the
+// client has gone away.
+func (s *SSEWriter) Send(ev *SSEEvent) error {
+	if s == nil {
+		return ErrSSENotStreamable
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if !s.opened {
+		return ErrSSENotOpen
+	}
+	buf, err := ev.Encode()
+	if err != nil {
+		return err
+	}
+	return s.writeLocked(buf)
+}
+
+// writeLocked writes one encoded event and flushes. The caller holds s.mu.
+func (s *SSEWriter) writeLocked(buf []byte) error {
+	if s.writeTimeout > 0 {
+		_ = s.rc.SetWriteDeadline(time.Now().Add(s.writeTimeout))
+	}
+	if _, err := s.rw.Write(buf); err != nil {
+		return fmt.Errorf("replify: SSE write failed: %w", err)
+	}
+	if err := s.rc.Flush(); err != nil {
+		return fmt.Errorf("replify: SSE flush failed: %w", err)
+	}
+	return nil
+}
+
+// WriteSSE opens an SSE stream on rw and sends the given events, one flush per event. It is the
+// one-shot form of [wrapper.SSE] + [SSEWriter.Open] + [SSEWriter.Send]. A nil event is skipped.
+//
+// Returns:
+//   - nil on success, [ErrSSENotStreamable] (JSON response written) for a non-2xx wrapper,
+//     [ErrSSEFlushUnsupported], or the first encode/write error.
+//
+// Example:
+//
+//	err := replify.New().OK().WriteSSE(rw,
+//	    replify.NewSSEEvent().WithEvent("token").WithID("msg-123").WithData(map[string]string{"content": "Hello"}).WithRetry(3000))
+func (w *wrapper) WriteSSE(rw http.ResponseWriter, events ...*SSEEvent) error {
+	s := w.SSE()
+	if err := s.Open(rw); err != nil {
+		return err
+	}
+	for _, ev := range events {
+		if ev == nil {
+			continue
+		}
+		if err := s.Send(ev); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// sseCanFlush reports whether rw, or a writer it wraps through Unwrap, can flush.
+func sseCanFlush(rw http.ResponseWriter) bool {
+	for rw != nil {
+		switch w := rw.(type) {
+		case interface{ FlushError() error }:
+			return true
+		case http.Flusher:
+			return true
+		case interface{ Unwrap() http.ResponseWriter }:
+			rw = w.Unwrap()
+		default:
+			return false
+		}
+	}
+	return false
 }
