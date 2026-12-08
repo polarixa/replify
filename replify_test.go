@@ -1,6 +1,7 @@
 package replify_test
 
 import (
+	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
@@ -110,4 +111,79 @@ func TestDumpBodyTo_ConcurrentNewFile_NoDataLoss(t *testing.T) {
 	if len(seen) != n {
 		t.Fatalf("got %d unique entries, want %d", len(seen), n)
 	}
+}
+
+// TestStream_BodyOnly verifies Stream emits only the body JSON, not the
+// response envelope, including payloads larger than one chunk.
+func TestStream_BodyOnly(t *testing.T) {
+	t.Parallel()
+
+	body := map[string]any{"key": "value", "big": strings.Repeat("x", 5000)}
+	w := replify.New().WithStatusCode(200).WithMessage("envelope-only").WithBody(body)
+
+	var got []byte
+	chunks := 0
+	for c := range w.Stream() {
+		got = append(got, c...)
+		chunks++
+	}
+	want, _ := json.Marshal(body)
+	if !json.Valid(got) {
+		t.Fatalf("reassembled stream is not valid JSON: %.80s", got)
+	}
+	var a, b any
+	_ = json.Unmarshal(got, &a)
+	_ = json.Unmarshal(want, &b)
+	if fmt.Sprint(a) != fmt.Sprint(b) {
+		t.Fatalf("stream does not match body JSON")
+	}
+	if strings.Contains(string(got), "envelope-only") || strings.Contains(string(got), "status_code") {
+		t.Fatalf("stream leaked the response envelope")
+	}
+	if chunks < 2 {
+		t.Fatalf("expected multiple chunks, got %d", chunks)
+	}
+}
+
+// TestStream_RawAndEmptyBodies covers string/[]byte passthrough and the
+// no-body case (channel closed and empty).
+func TestStream_RawAndEmptyBodies(t *testing.T) {
+	t.Parallel()
+
+	read := func(ch <-chan []byte) string {
+		var sb strings.Builder
+		for c := range ch {
+			sb.Write(c)
+		}
+		return sb.String()
+	}
+	if got := read(replify.New().WithBody("hello").Stream()); got != "hello" {
+		t.Fatalf("string body: got %q", got)
+	}
+	if got := read(replify.New().WithBody([]byte("raw")).Stream()); got != "raw" {
+		t.Fatalf("[]byte body: got %q", got)
+	}
+	if got := read(replify.New().Stream()); got != "" {
+		t.Fatalf("no body: got %q", got)
+	}
+}
+
+// TestStream_ConcurrentMutation_Race runs Stream while the wrapper is being
+// mutated; run with -race.
+func TestStream_ConcurrentMutation_Race(t *testing.T) {
+	t.Parallel()
+
+	w := replify.New().WithStatusCode(200).WithBody(map[string]string{"k": "v"})
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		for i := 0; i < 500; i++ {
+			w.WithDebuggingKV("i", i)
+		}
+	}()
+	for i := 0; i < 100; i++ {
+		for range w.Stream() {
+		}
+	}
+	<-done
 }
