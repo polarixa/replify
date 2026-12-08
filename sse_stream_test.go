@@ -9,7 +9,6 @@ import (
 	"net/http/httptest"
 	"runtime"
 	"strings"
-	"sync/atomic"
 	"testing"
 	"time"
 
@@ -146,8 +145,9 @@ func TestSSEStream_BadArguments(t *testing.T) {
 		t.Fatal("nil mapper must fail")
 	}
 	// nil ctx behaves like Background.
+	var nilCtx context.Context
 	close(ch)
-	if err := resErr(replify.SSEStream(nil, rawSSE(), httptest.NewRecorder(), ch, toEvent)); err != nil {
+	if err := resErr(replify.SSEStream(nilCtx, rawSSE(), httptest.NewRecorder(), ch, toEvent)); err != nil {
 		t.Fatalf("nil ctx: %v", err)
 	}
 }
@@ -260,7 +260,6 @@ func TestSSEStream_EndToEnd(t *testing.T) {
 func TestSSEStream_ClientDisconnectMidStream(t *testing.T) {
 	t.Parallel()
 
-	var sent atomic.Int64
 	handlerErr := make(chan error, 1)
 	srv := httptest.NewServer(http.HandlerFunc(func(rw http.ResponseWriter, r *http.Request) {
 		ch := make(chan int)
@@ -269,7 +268,6 @@ func TestSSEStream_ClientDisconnectMidStream(t *testing.T) {
 			for i := 0; ; i++ {
 				select {
 				case ch <- i:
-					sent.Add(1)
 					time.Sleep(5 * time.Millisecond)
 				case <-r.Context().Done():
 					return
@@ -290,6 +288,9 @@ func TestSSEStream_ClientDisconnectMidStream(t *testing.T) {
 		if strings.HasPrefix(sc.Text(), "data:") {
 			got++
 		}
+	}
+	if got < 2 {
+		t.Fatalf("read only %d events before the stream ended: %v", got, sc.Err())
 	}
 	resp.Body.Close() // client disconnects in the middle of the stream
 
