@@ -41,6 +41,7 @@ Runnable programs showing the public `replify` API. Each one is self-contained
 | 30  | stream_buffer_pool    | `NewBufferPool`, `Get` / `Put`, full-pool discard, `WithBufferPooling`                        | `go run ./examples/30_stream_buffer_pool`    |
 | 31  | stream_config         | `NewStreamConfig` defaults, every setter, the `JSON()` helpers                                | `go run ./examples/31_stream_config`         |
 | 32  | stream_lifecycle      | `IsStreaming`, `StreamingContext`, `GetWrapper`, `Close`                                      | `go run ./examples/32_stream_lifecycle`      |
+| 33  | sse_stream            | Server-Sent Events: `SSE()`, `SSEStream` from a channel, the initial envelope event           | `go run ./examples/33_sse_stream`            |
 
 ## Streaming examples: not covered and known limits
 
