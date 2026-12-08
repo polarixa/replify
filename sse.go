@@ -1,6 +1,7 @@
 package replify
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"net/http"
@@ -536,4 +537,71 @@ func sseCanFlush(rw http.ResponseWriter) bool {
 		}
 	}
 	return false
+}
+
+// SSEStream opens the stream on rw (if it is not open yet) and forwards every value received
+// from ch as an event built by mapper, flushing after each one. It runs in the caller's
+// goroutine and starts none, so nothing can leak.
+//
+// It returns when:
+//   - ch is closed: nil (normal completion);
+//   - ctx is done, for example because the client disconnected and ctx is the request context
+//     (pass r.Context()): ctx.Err();
+//   - the stream cannot be opened: the error of [SSEWriter.Open];
+//   - an event cannot be encoded or written: that error (a write error usually means that the
+//     client has gone away).
+//
+// A mapper that returns nil skips the value. The sender is responsible for closing ch; if the
+// stream stops early, the sender should also watch ctx so that it never blocks on a send.
+//
+// Example:
+//
+//	func handler(rw http.ResponseWriter, r *http.Request) {
+//	    tokens := generate(r.Context()) // <-chan string, closed when done
+//	    err := replify.SSEStream(r.Context(), replify.New().OK().SSE(), rw, tokens,
+//	        func(tok string) *replify.SSEEvent {
+//	            return replify.NewSSEEvent().WithEvent("token").WithData(tok)
+//	        })
+//	    _ = err // context.Canceled when the client left
+//	}
+func SSEStream[T any](ctx context.Context, s *SSEWriter, rw http.ResponseWriter, ch <-chan T, mapper func(T) *SSEEvent) error {
+	if ch == nil || mapper == nil {
+		return errors.New("replify: SSEStream requires a non-nil channel and mapper")
+	}
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	if err := s.Open(rw); err != nil {
+		return err
+	}
+	for {
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case v, ok := <-ch:
+			if !ok {
+				return nil
+			}
+			// select picks randomly when both are ready; never send after cancellation.
+			if err := ctx.Err(); err != nil {
+				return err
+			}
+			ev := mapper(v)
+			if ev == nil {
+				continue
+			}
+			if err := s.Send(ev); err != nil {
+				return err
+			}
+		}
+	}
+}
+
+// Stream is the non-generic form of [SSEStream] for a channel of any values. See [SSEStream]
+// for the return values.
+func (s *SSEWriter) Stream(ctx context.Context, rw http.ResponseWriter, ch <-chan any, mapper func(any) *SSEEvent) error {
+	return SSEStream(ctx, s, rw, ch, mapper)
 }
