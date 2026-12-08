@@ -16,7 +16,7 @@ reorganises files internally is not marked as breaking.
 <details>
 <summary><strong>Version index</strong></summary>
 
-- **v1.0.x** — [v1.0.58](#v1058---2026-11-22)
+- **v1.0.x** — [v1.0.59](#v1059---2026-12-08), [v1.0.58](#v1058---2026-11-22)
 - **v0.1.x** — [v0.1.56](#v0156---2026-10-21), [v0.1.55](#v0155---2026-10-16), [v0.1.54](#v0154---2026-10-14), [v0.1.53](#v0153---2026-10-05), [v0.1.52](#v0152---2026-10-05), [v0.1.51](#v0151---2026-10-04), [v0.1.50](#v0150---2026-10-03), [v0.1.49](#v0149---2026-10-02), [v0.1.48](#v0148---2026-10-01), [v0.1.47](#v0147---2026-09-29), [v0.1.46](#v0146---2026-09-19), [v0.1.45](#v0145---2026-09-18), [v0.1.44](#v0144---2026-09-07), [v0.1.43](#v0143---2026-09-06), [v0.1.42](#v0142---2026-09-05), [v0.1.41](#v0141---2026-09-02), [v0.1.40](#v0140---2026-09-01), [v0.1.39](#v0139---2026-08-31), [v0.1.38](#v0138---2026-08-31), [v0.1.37](#v0137---2026-08-22), [v0.1.36](#v0136---2026-08-19), [v0.1.35](#v0135---2026-08-19), [v0.1.34](#v0134---2026-08-16), [v0.1.33](#v0133---2026-08-15), [v0.1.32](#v0132---2026-08-14), [v0.1.31](#v0131---2026-08-12), [v0.1.30](#v0130---2026-08-10), [v0.1.29](#v0129---2026-08-09), [v0.1.28](#v0128---2026-07-27), [v0.1.27](#v0127---2026-07-25), [v0.1.26](#v0126---2026-07-24), [v0.1.25](#v0125---2026-07-22), [v0.1.24](#v0124---2026-06-14), [v0.1.23](#v0123---2026-05-29), [v0.1.22](#v0122---2026-05-29), [v0.1.21](#v0121---2026-05-29), [v0.1.20](#v0120---2026-05-27), [v0.1.19](#v0119---2026-05-24), [v0.1.18](#v0118---2026-05-02), [v0.1.17](#v0117---2026-04-18), [v0.1.16](#v0116---2026-04-18), [v0.1.15](#v0115---2026-04-16), [v0.1.14](#v0114---2026-04-15), [v0.1.13-rc.1](#v0113-rc1---2026-04-15), [v0.1.12](#v0112---2026-04-12), [v0.1.12-rc.2](#v0112-rc2---2026-04-12), [v0.1.12-rc.1](#v0112-rc1---2026-04-12), [v0.1.11](#v0111---2026-04-11), [v0.1.10](#v0110---2026-04-05), [v0.1.9](#v019---2026-04-05), [v0.1.8](#v018---2026-04-05), [v0.1.7](#v017---2026-04-05), [v0.1.6](#v016---2026-04-04), [v0.1.5](#v015---2026-04-03), [v0.1.4](#v014---2026-04-03), [v0.1.2](#v012---2026-04-02), [v0.1.1](#v011---2026-03-30), [v0.1.0](#v010---2026-03-09)
 - **v0.0.x** — [v0.0.9](#v009---2026-03-08), [v0.0.8](#v008---2026-03-06), [v0.0.7](#v007---2026-03-04), [v0.0.6](#v006---2026-03-02), [v0.0.5](#v005---2026-03-02), [v0.0.5-beta.1](#v005-beta1---2026-02-28), [v0.0.4](#v004---2026-02-28), [v0.0.4-beta.1](#v004-beta1---2026-02-26), [v0.0.3](#v003---2026-02-26), [v0.0.2](#v002---2026-02-20), [v0.0.1](#v001---2026-01-29)
 
@@ -24,7 +24,51 @@ reorganises files internally is not marked as breaking.
 
 ## [Unreleased]
 
-- No unreleased changes since `v1.0.58`.
+- No unreleased changes since `v1.0.59`.
+
+## [v1.0.59] - 2026-12-08
+
+### Added
+
+- Added `signature.Expiry` and `signature.IsExpiryPresent`, and an `expiry` field on the serialized
+  signature. `Respond` emits it when set, `UnwrapJSON` parses it, and `Clone` and `Equal` carry it. The
+  expiry is not part of the signed payload.
+
+### Changed
+
+- **Breaking:** `signature.WithTimeDuration` now records an expiry instead of writing `now+d` into the
+  signing timestamp, so `Timestamp()` keeps meaning "time of signing" and no longer moves into the
+  future. Affected: callers that used `WithTimeDuration` to bound a signature's lifetime. The expiry
+  is not covered by the HMAC and no verification path enforces it; a signature's lifetime is still
+  governed only by the configured max age (`WithMaxAge`) and clock skew, and is unbounded when
+  timestamps are not included or present. Migration: reject `time.Now().Unix() >= Expiry()` yourself
+  when `IsExpiryPresent()` is true, or rely on `WithMaxAge`.
+- Improved the `Makefile` with a self-documenting `help` target (now the default), bash recipes run with
+  `-eu -o pipefail`, and the `build-all`, `test-verbose`, `bench`, `example` and aggregate `check`
+  targets, plus `ARGS` and `NAME` passthrough variables, so local runs can mirror CI.
+
+### Fixed
+
+- Fixed `wrapper.Cause` to traverse standard Go unwrapping (`errors.Unwrap`) before falling back to the
+  pkg/errors-style `Cause()` method, so chains built with `fmt.Errorf("%w")` reach their root and
+  `errors.Is`/`errors.As` work on the result. It now returns an untyped nil when the wrapper is
+  unavailable or has no errors, so `err != nil` is reliable, and it stops on nil or self-referencing
+  causes instead of returning a shared empty error.
+- Fixed `wrapper.Stream` to emit only the body. It previously streamed `chunk(w.Respond())`, which
+  serialized the whole response envelope and leaked status, message and metadata, and JSON-encoded the
+  body twice. `[]byte` and `string` bodies are now streamed as-is, other values are JSON-encoded once,
+  chunks are at most 1024 bytes, and the body reference is read under the wrapper's read lock; nil
+  wrappers and empty bodies return a closed channel. Behavior change: consumers that relied on the
+  envelope must serialize the wrapper themselves.
+- Fixed `pkg/sysx.AppendOrWriteBytes` and `pkg/sysx.AppendOrCopyFrom` dropping records when several
+  callers appended to a path that did not exist yet: each caller wrote a temp file and renamed it over
+  the path, so the last rename discarded the others. Both now open with `O_CREATE|O_APPEND` and
+  serialize the empty-check plus write per path with an in-process mutex, and `AppendOrWriteBytes`
+  writes separator and payload in a single call. Behavior change: a new file is no longer published
+  atomically, so readers may observe a partially written record; the mutex covers one process only,
+  while `O_APPEND` still keeps writes from separate processes from interleaving.
+- Fixed `meta.Equal` to return `false` for a nil receiver instead of panicking, while `nil.Equal(nil)`
+  still returns `true`.
 
 ## [v1.0.58] - 2026-11-22
 
@@ -1084,6 +1128,7 @@ reorganises files internally is not marked as breaking.
   `pkg/encoding`, `pkg/hashy`, `pkg/match`, `pkg/msort`, `pkg/randn`, `pkg/ref` and
   `pkg/strutil`.
 
+[v1.0.59]: https://github.com/polarixa/replify/compare/v1.0.58...v1.0.59
 [v1.0.58]: https://github.com/polarixa/replify/compare/v1.0.57...v1.0.58
 [v0.1.56]: https://github.com/polarixa/replify/compare/v0.1.55...v0.1.56
 [v0.1.55]: https://github.com/polarixa/replify/compare/v0.1.54...v0.1.55
