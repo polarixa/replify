@@ -1363,6 +1363,9 @@ func (m *meta) Equal(other *meta) bool {
 	if m == other {
 		return true
 	}
+	if m == nil {
+		return false
+	}
 	if other == nil {
 		return false
 	}
