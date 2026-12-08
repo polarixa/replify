@@ -90,8 +90,8 @@ func TestSSEWriter_Open_Headers(t *testing.T) {
 	if res.Header.Get("X-Request-ID") == "" {
 		t.Error("wrapper metadata headers should be sent")
 	}
-	if cw.flushes != 1 {
-		t.Fatalf("Open must flush once, got %d", cw.flushes)
+	if cw.flushes != 2 { // headers flush + the initial envelope event
+		t.Fatalf("flushes = %d, want 2", cw.flushes)
 	}
 }
 
@@ -123,11 +123,12 @@ func TestSSEWriter_Open_OpenTwiceIsNoop(t *testing.T) {
 	if err := s.Open(cw); err != nil {
 		t.Fatal(err)
 	}
+	flushesAfterOpen := cw.flushes
 	if err := s.Open(cw); err != nil {
 		t.Fatalf("second Open: %v", err)
 	}
-	if cw.flushes != 1 {
-		t.Fatalf("flushes = %d, want 1", cw.flushes)
+	if cw.flushes != flushesAfterOpen {
+		t.Fatalf("second Open flushed again: %d != %d", cw.flushes, flushesAfterOpen)
 	}
 }
 
@@ -193,7 +194,7 @@ func TestSSEWriter_Send_FlushesPerEvent(t *testing.T) {
 	t.Parallel()
 
 	cw := newCountingWriter()
-	s := replify.New().OK().SSE()
+	s := replify.New().OK().SSE().WithEnvelope(replify.SSEEnvelopeNone)
 	if err := s.Open(cw); err != nil {
 		t.Fatal(err)
 	}
@@ -217,7 +218,7 @@ func TestSSEWriter_Send_ErrorsAndInjection(t *testing.T) {
 	t.Parallel()
 
 	cw := newCountingWriter()
-	s := replify.New().OK().SSE()
+	s := replify.New().OK().SSE().WithEnvelope(replify.SSEEnvelopeNone)
 	if err := s.Open(cw); err != nil {
 		t.Fatal(err)
 	}
@@ -241,11 +242,12 @@ func TestSSEWriter_UnwrapChain(t *testing.T) {
 	if err := replify.New().OK().WriteSSE(w, replify.NewSSEEvent().WithData("hi")); err != nil {
 		t.Fatalf("WriteSSE through Unwrap: %v", err)
 	}
-	if cw.flushes != 2 {
-		t.Fatalf("flushes = %d, want 2", cw.flushes)
+	if cw.flushes != 3 { // headers + envelope + event
+		t.Fatalf("flushes = %d, want 3", cw.flushes)
 	}
-	if cw.Body.String() != "data: hi\n\n" {
-		t.Fatalf("body = %q", cw.Body.String())
+	evs := parseSSE(strings.NewReader(cw.Body.String()))
+	if len(evs) != 2 || evs[1].Data != "hi" {
+		t.Fatalf("events = %+v", evs)
 	}
 }
 
@@ -260,11 +262,88 @@ func TestWrapper_WriteSSE(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	evs := parseSSE(strings.NewReader(rec.Body.String()))
+	if len(evs) != 3 || evs[0].Event != replify.SSEEnvelopeEvent {
+		t.Fatalf("want envelope + 2 events, got %+v", evs)
+	}
 	want := "id: msg-123\nevent: token\nretry: 3000\ndata: {\"content\":\"Hello\"}\n\n: done\n\n"
-	if got := rec.Body.String(); got != want {
-		t.Fatalf("body = %q, want %q", got, want)
+	if got := rec.Body.String(); !strings.HasSuffix(got, want) {
+		t.Fatalf("body = %q, want suffix %q", got, want)
 	}
 	if !rec.Flushed {
 		t.Fatal("recorder must be flushed")
 	}
+}
+
+func TestSSEWriter_Envelope_Modes(t *testing.T) {
+	t.Parallel()
+
+	newW := func() *replify.SSEWriter {
+		return replify.New().OK().WithMessage("Streaming AI response").
+			WithDebuggingKV("trace", "t-1").SSE()
+	}
+	payload := map[string]string{"content": "Hello"}
+
+	t.Run("initial (default)", func(t *testing.T) {
+		rec := httptest.NewRecorder()
+		s := newW()
+		if err := s.Open(rec); err != nil {
+			t.Fatal(err)
+		}
+		_ = s.Send(replify.NewSSEEvent().WithEvent("token").WithData(payload))
+		evs := parseSSE(strings.NewReader(rec.Body.String()))
+		if len(evs) != 2 {
+			t.Fatalf("events = %+v", evs)
+		}
+		env := evs[0]
+		if env.Event != replify.SSEEnvelopeEvent {
+			t.Fatalf("first event = %q", env.Event)
+		}
+		for _, want := range []string{`"message":"Streaming AI response"`, `"status_code":200`, `"meta"`, `"debug"`, `"trace":"t-1"`} {
+			if !strings.Contains(env.Data, want) {
+				t.Errorf("envelope %s missing %s", env.Data, want)
+			}
+		}
+		if strings.Contains(env.Data, `"data"`) {
+			t.Errorf("initial envelope must not carry data: %s", env.Data)
+		}
+		if evs[1].Data != `{"content":"Hello"}` || strings.Contains(evs[1].Data, "status_code") {
+			t.Errorf("payload event must be raw, got %q", evs[1].Data)
+		}
+	})
+
+	t.Run("none", func(t *testing.T) {
+		rec := httptest.NewRecorder()
+		s := newW().WithEnvelope(replify.SSEEnvelopeNone)
+		_ = s.Open(rec)
+		_ = s.Send(replify.NewSSEEvent().WithData(payload))
+		if got := rec.Body.String(); got != "data: {\"content\":\"Hello\"}\n\n" {
+			t.Fatalf("body = %q", got)
+		}
+	})
+
+	t.Run("each", func(t *testing.T) {
+		rec := httptest.NewRecorder()
+		s := newW().WithEnvelope(replify.SSEEnvelopeEach)
+		_ = s.Open(rec)
+		_ = s.Send(replify.NewSSEEvent().WithEvent("token").WithData(payload))
+		_ = s.Send(replify.NewSSEEvent().WithData("second"))
+		_ = s.Send(replify.NewSSEEvent().WithComment("ping")) // no data: not wrapped
+		evs := parseSSE(strings.NewReader(rec.Body.String()))
+		if len(evs) != 3 {
+			t.Fatalf("events = %+v", evs)
+		}
+		if !strings.Contains(evs[0].Data, `"data":{"content":"Hello"}`) || !strings.Contains(evs[0].Data, `"message":"Streaming AI response"`) {
+			t.Errorf("event 0 not wrapped: %s", evs[0].Data)
+		}
+		if !strings.Contains(evs[1].Data, `"data":"second"`) {
+			t.Errorf("event 1 not wrapped: %s", evs[1].Data)
+		}
+		if evs[2].HasData || len(evs[2].Comments) != 1 {
+			t.Errorf("comment event must stay unwrapped: %+v", evs[2])
+		}
+		if strings.Contains(evs[1].Data, `"content":"Hello"`) {
+			t.Errorf("payload leaked between events: %s", evs[1].Data)
+		}
+	})
 }

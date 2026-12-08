@@ -29,6 +29,29 @@ var ErrSSENotStreamable = errors.New("replify: wrapper status is not streamable,
 // ErrSSENotOpen is returned by [SSEWriter.Send] before [SSEWriter.Open] succeeded.
 var ErrSSENotOpen = errors.New("replify: SSE stream is not open")
 
+// SSEEnvelope selects how the replify envelope (status, message, header, meta, debug, ...) is
+// carried in an SSE stream.
+type SSEEnvelope int
+
+const (
+	// SSEEnvelopeInitial (the default) sends the envelope once, as the first event of the
+	// stream (event name [SSEEnvelopeEvent], the "data" field left out), and then raw payloads.
+	// It keeps per-token overhead at zero while still delivering header, meta and debug.
+	SSEEnvelopeInitial SSEEnvelope = iota
+
+	// SSEEnvelopeNone sends raw payloads only; the envelope is not part of the stream (the
+	// metadata headers are still sent as HTTP headers).
+	SSEEnvelopeNone
+
+	// SSEEnvelopeEach wraps every event's payload in the full envelope, with the payload as the
+	// envelope's "data". It costs one envelope serialization per event; prefer
+	// [SSEEnvelopeInitial] for token streaming. Events without data (comments, pings) are not wrapped.
+	SSEEnvelopeEach
+)
+
+// SSEEnvelopeEvent is the event name of the initial envelope event of [SSEEnvelopeInitial].
+const SSEEnvelopeEvent = "replify"
+
 // SSEEvent is a single Server-Sent Events message, as defined by the WHATWG HTML Living
 // Standard ("Server-sent events"). It supports the standard fields id, event, data, retry and
 // comment, and is built with chainable setters:
@@ -271,9 +294,11 @@ type SSEWriter struct {
 	rw           http.ResponseWriter
 	rc           *http.ResponseController
 	opened       bool
-	keepAlive    bool          // also set "Connection: keep-alive" (HTTP/1.x only)
-	noAccel      bool          // do NOT set "X-Accel-Buffering: no"
-	writeTimeout time.Duration // per-event write deadline; 0 clears the server's deadline on Open
+	keepAlive    bool           // also set "Connection: keep-alive" (HTTP/1.x only)
+	noAccel      bool           // do NOT set "X-Accel-Buffering: no"
+	writeTimeout time.Duration  // per-event write deadline; 0 clears the server's deadline on Open
+	envelope     SSEEnvelope    // how the replify envelope is carried
+	base         map[string]any // envelope snapshot taken on Open (SSEEnvelopeEach)
 }
 
 // SSE creates an [SSEWriter] that streams on behalf of this wrapper: its status decides
@@ -312,6 +337,16 @@ func (s *SSEWriter) WithKeepAliveHeader() *SSEWriter {
 func (s *SSEWriter) WithoutAccelBuffering() *SSEWriter {
 	if s != nil {
 		s.noAccel = true
+	}
+	return s
+}
+
+// WithEnvelope selects how the replify envelope is carried; the default is [SSEEnvelopeInitial].
+// The envelope is a snapshot of the wrapper taken when the stream opens, so later changes to the
+// wrapper do not affect it.
+func (s *SSEWriter) WithEnvelope(mode SSEEnvelope) *SSEWriter {
+	if s != nil {
+		s.envelope = mode
 	}
 	return s
 }
@@ -383,7 +418,31 @@ func (s *SSEWriter) Open(rw http.ResponseWriter) error {
 		return fmt.Errorf("replify: SSE flush failed: %w", err)
 	}
 	s.rw, s.rc, s.opened = rw, rc, true
+
+	switch s.envelope {
+	case SSEEnvelopeInitial:
+		env := s.snapshot()
+		buf, err := NewSSEEvent().WithEvent(SSEEnvelopeEvent).WithData(env).Encode()
+		if err != nil {
+			return err
+		}
+		return s.writeLocked(buf)
+	case SSEEnvelopeEach:
+		s.base = s.snapshot()
+	}
 	return nil
+}
+
+// snapshot returns a private copy of the wrapper's envelope without the "data" field.
+func (s *SSEWriter) snapshot() map[string]any {
+	src := s.w.Respond()
+	m := make(map[string]any, len(src))
+	for k, v := range src {
+		if k != "data" {
+			m[k] = v
+		}
+	}
+	return m
 }
 
 // Send encodes one event, writes it with a single Write call and flushes. It returns the encode
@@ -398,11 +457,26 @@ func (s *SSEWriter) Send(ev *SSEEvent) error {
 	if !s.opened {
 		return ErrSSENotOpen
 	}
-	buf, err := ev.Encode()
+	buf, err := s.encodeLocked(ev)
 	if err != nil {
 		return err
 	}
 	return s.writeLocked(buf)
+}
+
+// encodeLocked encodes ev, wrapping its payload in the envelope in [SSEEnvelopeEach] mode.
+func (s *SSEWriter) encodeLocked(ev *SSEEvent) ([]byte, error) {
+	if s.envelope != SSEEnvelopeEach || ev == nil || ev.data == nil {
+		return ev.Encode()
+	}
+	// Reuse the snapshot map: Send holds s.mu, so only one event is encoded at a time.
+	s.base["data"] = ev.data
+	payload, err := encoding.MarshalJSON(s.base)
+	delete(s.base, "data")
+	if err != nil {
+		return nil, fmt.Errorf("replify: SSE envelope cannot be marshaled: %w", err)
+	}
+	return ev.encodeWith(string(payload), true)
 }
 
 // writeLocked writes one encoded event and flushes. The caller holds s.mu.
@@ -420,7 +494,8 @@ func (s *SSEWriter) writeLocked(buf []byte) error {
 }
 
 // WriteSSE opens an SSE stream on rw and sends the given events, one flush per event. It is the
-// one-shot form of [wrapper.SSE] + [SSEWriter.Open] + [SSEWriter.Send]. A nil event is skipped.
+// one-shot form of [wrapper.SSE] + [SSEWriter.Open] + [SSEWriter.Send], with the default
+// [SSEEnvelopeInitial] mode (an initial envelope event, then the given events). A nil event is skipped.
 //
 // Returns:
 //   - nil on success, [ErrSSENotStreamable] (JSON response written) for a non-2xx wrapper,
