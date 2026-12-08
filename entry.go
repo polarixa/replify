@@ -364,6 +364,11 @@ func UnwrapJSON(jsonValue string) (w *wrapper, err error) {
 				signature.timestamp = v
 			}
 		}
+		if value, exists := values["expiry"]; exists {
+			if v, ok := toInt64(value); ok {
+				signature.expiry = v
+			}
+		}
 		if headers, exists := values["headers"].(map[string]any); exists {
 			signature.headers = make(map[string]string, len(headers))
 			for k, v := range headers {

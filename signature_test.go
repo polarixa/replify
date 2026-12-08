@@ -900,3 +900,31 @@ func TestSignatureReplay_ConfigAndSignaturePlumbing(t *testing.T) {
 		t.Error("signatures with different nonces must not be equal")
 	}
 }
+
+// TestSignature_WithTimeDuration_SetsExpiryNotTimestamp is a regression test:
+// WithTimeDuration must set a future expiry and leave the signing timestamp
+// at (or before) the current time.
+func TestSignature_WithTimeDuration_SetsExpiryNotTimestamp(t *testing.T) {
+	t.Parallel()
+
+	sig := NewSignature().WithNow().WithTimeDuration(5 * time.Minute)
+	now := time.Now().Unix()
+
+	if sig.Timestamp() > now {
+		t.Fatalf("Timestamp() = %d is in the future (now=%d)", sig.Timestamp(), now)
+	}
+	if sig.Expiry() <= now {
+		t.Fatalf("Expiry() = %d is not in the future (now=%d)", sig.Expiry(), now)
+	}
+	if got := sig.Respond()["expiry"]; got != sig.Expiry() {
+		t.Fatalf("Respond()[expiry] = %v, want %d", got, sig.Expiry())
+	}
+	if c := sig.Clone(); c.Expiry() != sig.Expiry() || !c.Equal(sig) {
+		t.Fatal("Clone/Equal must carry expiry")
+	}
+
+	// WithTimeDuration alone must not touch the timestamp.
+	if ts := NewSignature().WithTimeDuration(time.Minute).Timestamp(); ts != 0 {
+		t.Fatalf("Timestamp() = %d, want 0 (untouched)", ts)
+	}
+}

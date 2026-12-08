@@ -159,6 +159,24 @@ func (s *signature) LenHeaders() int {
 	return len(s.headers)
 }
 
+// Expiry retrieves the Unix time at which the [signature] stops being valid,
+// as set by [signature.WithTimeDuration]. It returns 0 when no expiry is set
+// or the instance is not available.
+func (s *signature) Expiry() int64 {
+	if !s.Available() {
+		return 0
+	}
+	return s.expiry
+}
+
+// IsExpiryPresent reports whether an expiry has been set on the [signature].
+func (s *signature) IsExpiryPresent() bool {
+	if !s.Available() {
+		return false
+	}
+	return s.expiry != 0
+}
+
 // IsTimestampPresent checks whether the timestamp is present in the [signature] instance.
 //
 // This function returns `true` if the `timestamp` field is non-zero, indicating that
@@ -369,21 +387,27 @@ func (s *signature) WithTimeUnix(timestamp int64) *signature {
 	return s
 }
 
-// WithTimeDuration sets the timestamp for the [signature] instance using a duration from the current time.
+// WithTimeDuration sets the validity window of the [signature] instance.
 //
-// This function assigns the current time plus the provided `duration` value to the `timestamp` field
-// of the [signature] instance and returns the updated instance.
+// It records an expiry of now+d in the `expiry` field and leaves the signing
+// timestamp untouched, so the timestamp keeps meaning "time of signing" and is
+// not rejected by verifiers as a future-dated value.
+//
+// The expiry is metadata for the verifier: it is NOT included in the signed
+// payload (see buildSignaturePayload), so it is enforced after the signature
+// itself has been verified and must not be trusted as tamper-proof on its own.
+// A zero or negative d is ignored.
 //
 // Parameters:
-//   - duration: A [time.Duration] representing the duration to be added to the current time.
+//   - d: A [time.Duration] for how long the signature stays valid from now.
 //
 // Returns:
-//   - The updated [signature] instance with the new timestamp.
+//   - The updated [signature] instance.
 func (s *signature) WithTimeDuration(d time.Duration) *signature {
 	if d <= 0 {
 		return s
 	}
-	s.timestamp = time.Now().Add(d).Unix()
+	s.expiry = time.Now().Add(d).Unix()
 	return s
 }
 
@@ -487,6 +511,9 @@ func (s *signature) Respond() map[string]any {
 	}
 	if s.IsTimestampPresent() {
 		m["timestamp"] = s.timestamp
+	}
+	if s.IsExpiryPresent() {
+		m["expiry"] = s.expiry
 	}
 	if s.IsHeadersPresent() {
 		m["headers"] = s.headers
@@ -608,6 +635,9 @@ func (s *signature) Equal(other *signature) bool {
 		return false
 	}
 	if s.IsTimestampPresent() && s.timestamp != other.timestamp {
+		return false
+	}
+	if s.expiry != other.expiry {
 		return false
 	}
 	if s.IsHeadersPresent() != other.IsHeadersPresent() {
@@ -770,6 +800,7 @@ func (s *signature) Clone() *signature {
 		algorithm: s.algorithm,
 		value:     s.value,
 		timestamp: s.timestamp,
+		expiry:    s.expiry,
 		headers:   maps.Clone(s.headers),
 		nonce:     s.nonce,
 	}

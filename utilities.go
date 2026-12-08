@@ -1388,6 +1388,10 @@ func canonicalJSON(data []byte) ([]byte, *wrapper) {
 // It concatenates the body, timestamp (if present), and sorted headers (if present)
 // to ensure cryptographic binding and prevent tampering of metadata.
 //
+// Only the signing timestamp is bound. The optional signature expiry
+// ([signature.WithTimeDuration]) is deliberately not part of the payload; it is
+// enforced by the verifier after the signature has been verified.
+//
 // Parameters:
 //   - body: The request body as a byte slice.
 //   - timestamp: The timestamp to include in the signature payload.
