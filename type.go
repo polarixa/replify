@@ -512,7 +512,8 @@ type links struct {
 type signature struct {
 	algorithm SignatureAlgorithm // The cryptographic algorithm used for the signature.
 	value     string             // The actual signature value.
-	timestamp int64              // The timestamp indicating when the signature was created.
+	timestamp int64              // The timestamp indicating when the signature was created (time of signing).
+	expiry    int64              // Optional Unix time after which the signature is no longer valid. Not part of the signed payload.
 	headers   map[string]string  // Optional headers included in the signature.
 	nonce     string             // Optional single-use random nonce signed with the payload (replay protection).
 }
