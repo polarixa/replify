@@ -964,6 +964,27 @@ const (
 	CompressFlate CompressionType = "flate"
 )
 
+// SSEEnvelope defines how the replify envelope is carried in a Server-Sent Events stream.
+// It selects between sending the envelope once, never, or with every event.
+const (
+	// SSEEnvelopeInitial (the default) sends the envelope once, as the first event of the
+	// stream (event name [SSEEnvelopeEvent], the "data" field left out), and then raw payloads.
+	// It keeps per-token overhead at zero while still delivering header, meta and debug.
+	SSEEnvelopeInitial SSEEnvelope = iota
+
+	// SSEEnvelopeNone sends raw payloads only; the envelope is not part of the stream (the
+	// metadata headers are still sent as HTTP headers).
+	SSEEnvelopeNone
+
+	// SSEEnvelopeEach wraps every event's payload in the full envelope, with the payload as the
+	// envelope's "data". It costs one envelope serialization per event; prefer
+	// [SSEEnvelopeInitial] for token streaming. Events without data (comments, pings) are not wrapped.
+	SSEEnvelopeEach
+)
+
+// SSEEnvelopeEvent is the event name of the initial envelope event of [SSEEnvelopeInitial].
+const SSEEnvelopeEvent = "sse:initial:envelope"
+
 // Common constants used across the package.
 const (
 	// ErrUnknown is a constant string used to represent an unknown or unspecified value in the context of XC (cross-cutting) concerns.

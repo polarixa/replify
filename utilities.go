@@ -3,6 +3,7 @@ package replify
 import (
 	"bytes"
 	"compress/gzip"
+	"context"
 	"encoding/base64"
 	"encoding/json"
 	"errors"
@@ -1437,4 +1438,93 @@ func buildSignaturePayload(body []byte, timestamp int64, headers map[string]stri
 // "<size in hex>-<modtime in unix nanoseconds, hex>".
 func fileETag(size int64, modTime time.Time) string {
 	return fmt.Sprintf("\"%x-%x\"", size, modTime.UnixNano())
+}
+
+// sseWriteField writes one "name: value" line; an empty value is written as "name:" and an
+// empty name produces a comment line (":" or ": text").
+func sseWriteField(sw strchain.Weaver, name, value string) {
+	sw.Append(name).Append(":")
+	if value != "" {
+		sw.Space().Append(value)
+	}
+	sw.Line("")
+}
+
+// sseSplitLines splits on \r\n, \r and \n, keeping empty lines; a trailing line break
+// yields a final empty line, which round-trips to a trailing newline in the data.
+func sseSplitLines(s string) []string {
+	s = strings.ReplaceAll(s, "\r\n", "\n")
+	s = strings.ReplaceAll(s, "\r", "\n")
+	return strings.Split(s, "\n")
+}
+
+// sseValidUTF8 returns s with every malformed UTF-8 sequence replaced by U+FFFD.
+func sseValidUTF8(s string) string {
+	return strings.ToValidUTF8(s, "�")
+}
+
+// ssePayload resolves a data value into the text of the data field. Strings, []byte and the
+// basic scalar types (bool, integers, floats) are converted with [conv.String], so they are
+// written as plain text; everything else is JSON-encoded. conv.String is deliberately not used
+// for maps, slices, structs, times or errors: it would render them with fmt ("map[a:1]")
+// instead of JSON.
+func ssePayload(v any) (string, bool, error) {
+	switch d := v.(type) {
+	case nil:
+		return "", false, nil
+	case string, []byte, bool,
+		int, int8, int16, int32, int64,
+		uint, uint8, uint16, uint32, uint64,
+		float32, float64:
+		s, err := conv.String(d)
+		if err != nil {
+			return "", false, fmt.Errorf("replify: SSE data cannot be converted to text: %w", err)
+		}
+		return s, true, nil
+	}
+	b, err := encoding.MarshalJSON(v)
+	if err != nil {
+		return "", false, fmt.Errorf("replify: SSE data cannot be marshaled: %w", err)
+	}
+	return string(b), true, nil
+}
+
+// sseUnsuccessful builds the failure wrapper for err, with the HTTP status that suits it:
+// 400 for an invalid event, 415 when the writer cannot flush (it cannot carry an event stream),
+// 406 when there is no wrapper to stream, 409 when an event is sent before the stream is open,
+// 499 when the client went away (context canceled), 408 for a deadline, and 500 otherwise.
+func sseUnsuccessful(msg string, err error) *wrapper {
+	h := InternalServerError
+	switch {
+	case errors.Is(err, ErrSSEInvalidField):
+		h = BadRequest
+	case errors.Is(err, ErrSSEFlushUnsupported):
+		h = UnsupportedMediaType
+	case errors.Is(err, ErrSSENotStreamable):
+		h = NotAcceptable
+	case errors.Is(err, ErrSSENotOpen):
+		h = Conflict
+	case errors.Is(err, context.Canceled):
+		h = ClientClosedRequest
+	case errors.Is(err, context.DeadlineExceeded):
+		h = RequestTimeout
+	}
+	return New().WithHeader(h).WithMessage(msg).WithErrorAck(err)
+}
+
+// sseCanFlush reports whether rw, or a writer it wraps through Unwrap, can flush.
+func sseCanFlush(rw http.ResponseWriter) bool {
+	for rw != nil {
+		switch w := rw.(type) {
+		case interface{ FlushError() error }:
+			return true
+		case http.Flusher:
+			return true
+		case interface{ Unwrap() http.ResponseWriter }:
+			rw = w.Unwrap()
+		default:
+			return false
+		}
+	}
+	return false
 }

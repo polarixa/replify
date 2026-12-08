@@ -1534,15 +1534,15 @@ func handler(rw http.ResponseWriter, r *http.Request) {
 
 `WriteSSE(rw, events...)` is the one-shot form for a fixed list of events.
 
-**Return values.** Every SSE function reports its outcome as a `*wrapper`, like the writers do: `Open`, `Send`, `Stream`, `SSEStream` and `WriteSSE` return it alone, and `SSEEvent.Encode` returns `([]byte, *wrapper)`. Check `res.IsError()` and read `res.Cause()` (it unwraps to the sentinel, so `errors.Is(res.Cause(), replify.ErrSSENotStreamable)` works). Statuses: 200 on success, 400 for an invalid event (`ErrSSEInvalidField`), 499 when the context is canceled (client left), 408 on a deadline, the original status for a non-streamable wrapper, and 500 otherwise.
+**Return values.** Every SSE function reports its outcome as a `*wrapper`, like the writers do: `Open`, `Send`, `Stream`, `SSEStream` and `WriteSSE` return it alone, and `SSEEvent.Encode` returns `([]byte, *wrapper)`. Check `res.IsError()` and read `res.Cause()` (it unwraps to the sentinel, so `errors.Is(res.Cause(), replify.ErrSSENotStreamable)` works). Statuses: 200 on success, 400 for an invalid event (`ErrSSEInvalidField`), 415 when the `ResponseWriter` cannot flush (`ErrSSEFlushUnsupported`), 406 when there is no wrapper to stream (`ErrSSENotStreamable` from a nil writer), 409 for a `Send` before `Open` (`ErrSSENotOpen`), 499 when the context is canceled (client left), 408 on a deadline, the original status for a non-streamable wrapper, and 500 otherwise.
 
 **Envelope vs raw mode** (`s.WithEnvelope(...)`)
 
-| Mode                          | What goes in `data:`                                                                                   |
-| ----------------------------- | ------------------------------------------------------------------------------------------------------ |
+| Mode                           | What goes in `data:`                                                                                          |
+| ------------------------------ | ------------------------------------------------------------------------------------------------------------- |
 | `SSEEnvelopeInitial` (default) | The envelope (`header`, `meta`, `message`, `debug`, ...) once, as a first `event: replify`; then raw payloads |
-| `SSEEnvelopeNone`             | Raw payloads only                                                                                      |
-| `SSEEnvelopeEach`             | Every event wraps its payload in the full envelope (one envelope serialization per event: expensive)  |
+| `SSEEnvelopeNone`              | Raw payloads only                                                                                             |
+| `SSEEnvelopeEach`              | Every event wraps its payload in the full envelope (one envelope serialization per event: expensive)          |
 
 The envelope is a snapshot taken when the stream opens.
 

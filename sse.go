@@ -7,10 +7,8 @@ import (
 	"net/http"
 	"strconv"
 	"strings"
-	"sync"
 	"time"
 
-	"github.com/polarixa/replify/pkg/conv"
 	"github.com/polarixa/replify/pkg/encoding"
 	"github.com/polarixa/replify/pkg/strchain"
 	"github.com/polarixa/replify/pkg/translit"
@@ -32,48 +30,6 @@ var ErrSSENotStreamable = errors.New("replify: wrapper status is not streamable,
 
 // ErrSSENotOpen is returned by [SSEWriter.Send] before [SSEWriter.Open] succeeded.
 var ErrSSENotOpen = errors.New("replify: SSE stream is not open")
-
-// SSEEnvelope selects how the replify envelope (status, message, header, meta, debug, ...) is
-// carried in an SSE stream.
-type SSEEnvelope int
-
-const (
-	// SSEEnvelopeInitial (the default) sends the envelope once, as the first event of the
-	// stream (event name [SSEEnvelopeEvent], the "data" field left out), and then raw payloads.
-	// It keeps per-token overhead at zero while still delivering header, meta and debug.
-	SSEEnvelopeInitial SSEEnvelope = iota
-
-	// SSEEnvelopeNone sends raw payloads only; the envelope is not part of the stream (the
-	// metadata headers are still sent as HTTP headers).
-	SSEEnvelopeNone
-
-	// SSEEnvelopeEach wraps every event's payload in the full envelope, with the payload as the
-	// envelope's "data". It costs one envelope serialization per event; prefer
-	// [SSEEnvelopeInitial] for token streaming. Events without data (comments, pings) are not wrapped.
-	SSEEnvelopeEach
-)
-
-// SSEEnvelopeEvent is the event name of the initial envelope event of [SSEEnvelopeInitial].
-const SSEEnvelopeEvent = "replify"
-
-// SSEEvent is a single Server-Sent Events message, as defined by the WHATWG HTML Living
-// Standard ("Server-sent events"). It supports the standard fields id, event, data, retry and
-// comment, and is built with chainable setters:
-//
-//	ev := replify.NewSSEEvent().WithEvent("token").WithID("42").WithData(map[string]string{"content": "Hello"})
-//
-// An SSEEvent is not safe for concurrent mutation.
-type SSEEvent struct {
-	id       string
-	event    string
-	data     any
-	retry    int
-	comment  string
-	hasID    bool
-	hasEvent bool
-	hasComm  bool
-	ascii    bool // opt-in: transliterate text fields to ASCII on Encode
-}
 
 // NewSSEEvent creates an empty [SSEEvent].
 //
@@ -234,7 +190,7 @@ func (e *SSEEvent) Comment() string {
 func (e *SSEEvent) Encode() ([]byte, *wrapper) {
 	b, err := e.encode()
 	if err != nil {
-		return nil, sseFail("SSEEvent.Encode: event cannot be encoded", err)
+		return nil, sseUnsuccessful("SSEEvent.Encode: event cannot be encoded", err)
 	}
 	return b, New().OK().WithMessage("SSEEvent.Encode: event encoded")
 }
@@ -287,74 +243,6 @@ func (e *SSEEvent) encodeWith(payload string, hasData bool) ([]byte, error) {
 	}
 	sw.Line("") // the blank line that ends the event
 	return sw.Bytes(), nil
-}
-
-// sseWriteField writes one "name: value" line; an empty value is written as "name:" and an
-// empty name produces a comment line (":" or ": text").
-func sseWriteField(sw strchain.Weaver, name, value string) {
-	sw.Append(name).Append(":")
-	if value != "" {
-		sw.Space().Append(value)
-	}
-	sw.Line("")
-}
-
-// sseSplitLines splits on \r\n, \r and \n, keeping empty lines; a trailing line break
-// yields a final empty line, which round-trips to a trailing newline in the data.
-func sseSplitLines(s string) []string {
-	s = strings.ReplaceAll(s, "\r\n", "\n")
-	s = strings.ReplaceAll(s, "\r", "\n")
-	return strings.Split(s, "\n")
-}
-
-func sseValidUTF8(s string) string {
-	return strings.ToValidUTF8(s, "�")
-}
-
-// ssePayload resolves a data value into the text of the data field. Strings, []byte and the
-// basic scalar types (bool, integers, floats) are converted with [conv.String], so they are
-// written as plain text; everything else is JSON-encoded. conv.String is deliberately not used
-// for maps, slices, structs, times or errors: it would render them with fmt ("map[a:1]")
-// instead of JSON.
-func ssePayload(v any) (string, bool, error) {
-	switch d := v.(type) {
-	case nil:
-		return "", false, nil
-	case string, []byte, bool,
-		int, int8, int16, int32, int64,
-		uint, uint8, uint16, uint32, uint64,
-		float32, float64:
-		s, err := conv.String(d)
-		if err != nil {
-			return "", false, fmt.Errorf("replify: SSE data cannot be converted to text: %w", err)
-		}
-		return s, true, nil
-	}
-	b, err := encoding.MarshalJSON(v)
-	if err != nil {
-		return "", false, fmt.Errorf("replify: SSE data cannot be marshaled: %w", err)
-	}
-	return string(b), true, nil
-}
-
-// SSEWriter streams [SSEEvent] values to an [http.ResponseWriter]. It is created by
-// [wrapper.SSE], opened with [SSEWriter.Open], and fed with [SSEWriter.Send] or
-// [SSEWriter.Stream]. Each event is written with a single Write call and flushed immediately.
-//
-// A SSEWriter serializes its own writes with a mutex, so Send may be called from several
-// goroutines, but the order of events is then up to the caller. Configure it before Open.
-type SSEWriter struct {
-	w *wrapper
-
-	mu           sync.Mutex
-	rw           http.ResponseWriter
-	rc           *http.ResponseController
-	opened       bool
-	keepAlive    bool           // also set "Connection: keep-alive" (HTTP/1.x only)
-	noAccel      bool           // do NOT set "X-Accel-Buffering: no"
-	writeTimeout time.Duration  // per-event write deadline; 0 clears the server's deadline on Open
-	envelope     SSEEnvelope    // how the replify envelope is carried
-	base         map[string]any // envelope snapshot taken on Open (SSEEnvelopeEach)
 }
 
 // SSE creates an [SSEWriter] that streams on behalf of this wrapper: its status decides
@@ -435,15 +323,15 @@ func (s *SSEWriter) WithWriteTimeout(d time.Duration) *SSEWriter {
 //
 // Returns:
 //   - A [wrapper]: 200 when the stream is open. Otherwise it carries the failure: the status of
-//     the original wrapper plus [ErrSSENotStreamable] when no stream was started, 500 plus
+//     the original wrapper plus [ErrSSENotStreamable] when no stream was started, 415 plus
 //     [ErrSSEFlushUnsupported] when the writer cannot flush, or 500 with the write error.
 //     Inspect it with IsError and Cause.
 func (s *SSEWriter) Open(rw http.ResponseWriter) *wrapper {
 	if s == nil || !s.w.Available() {
-		return sseFail("SSEWriter.Open: no wrapper to stream", ErrSSENotStreamable)
+		return sseUnsuccessful("SSEWriter.Open: no wrapper to stream", ErrSSENotStreamable)
 	}
 	if rw == nil {
-		return sseFail("SSEWriter.Open: http.ResponseWriter is required", errors.New("replify: SSE requires a non-nil http.ResponseWriter"))
+		return sseUnsuccessful("SSEWriter.Open: http.ResponseWriter is required", errors.New("replify: SSE requires a non-nil http.ResponseWriter"))
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -458,7 +346,7 @@ func (s *SSEWriter) Open(rw http.ResponseWriter) *wrapper {
 			WithErrorAck(fmt.Errorf("%w: status %d", ErrSSENotStreamable, code))
 	}
 	if err := s.openLocked(rw); err != nil {
-		return sseFail("SSEWriter.Open: stream cannot be opened", err)
+		return sseUnsuccessful("SSEWriter.Open: stream cannot be opened", err)
 	}
 	return New().OK().WithMessage("SSEWriter.Open: stream opened")
 }
@@ -526,7 +414,7 @@ func (s *SSEWriter) snapshot() map[string]any {
 //     the client has gone away.
 func (s *SSEWriter) Send(ev *SSEEvent) *wrapper {
 	if err := s.send(ev); err != nil {
-		return sseFail("SSEWriter.Send: event cannot be sent", err)
+		return sseUnsuccessful("SSEWriter.Send: event cannot be sent", err)
 	}
 	return New().OK().WithMessage("SSEWriter.Send: event sent")
 }
@@ -595,50 +483,18 @@ func (s *SSEWriter) writeLocked(buf []byte) error {
 //	}
 func (w *wrapper) WriteSSE(rw http.ResponseWriter, events ...*SSEEvent) *wrapper {
 	s := w.SSE()
-	if res := s.Open(rw); res.IsError() {
-		return res
+	if wo := s.Open(rw); wo.IsError() {
+		return wo
 	}
 	for _, ev := range events {
 		if ev == nil {
 			continue
 		}
-		if res := s.Send(ev); res.IsError() {
-			return res
+		if wo := s.Send(ev); wo.IsError() {
+			return wo
 		}
 	}
 	return New().OK().WithMessage("wrapper.WriteSSE: events written")
-}
-
-// sseFail builds the failure wrapper for err: 400 for an invalid event, 499 when the client
-// went away (context canceled), 408 for a deadline, and 500 otherwise.
-func sseFail(msg string, err error) *wrapper {
-	h := InternalServerError
-	switch {
-	case errors.Is(err, ErrSSEInvalidField):
-		h = BadRequest
-	case errors.Is(err, context.Canceled):
-		h = ClientClosedRequest
-	case errors.Is(err, context.DeadlineExceeded):
-		h = RequestTimeout
-	}
-	return New().WithHeader(h).WithMessage(msg).WithErrorAck(err)
-}
-
-// sseCanFlush reports whether rw, or a writer it wraps through Unwrap, can flush.
-func sseCanFlush(rw http.ResponseWriter) bool {
-	for rw != nil {
-		switch w := rw.(type) {
-		case interface{ FlushError() error }:
-			return true
-		case http.Flusher:
-			return true
-		case interface{ Unwrap() http.ResponseWriter }:
-			rw = w.Unwrap()
-		default:
-			return false
-		}
-	}
-	return false
 }
 
 // SSEStream opens the stream on rw (if it is not open yet) and forwards every value received
@@ -669,36 +525,36 @@ func sseCanFlush(rw http.ResponseWriter) bool {
 //	}
 func SSEStream[T any](ctx context.Context, s *SSEWriter, rw http.ResponseWriter, ch <-chan T, mapper func(T) *SSEEvent) *wrapper {
 	if ch == nil || mapper == nil {
-		return sseFail("SSEStream: invalid arguments", errors.New("replify: SSEStream requires a non-nil channel and mapper")).
+		return sseUnsuccessful("SSEStream: invalid arguments", NewError("replify: SSEStream requires a non-nil channel and mapper")).
 			WithHeader(BadRequest)
 	}
 	if ctx == nil {
 		ctx = context.Background()
 	}
 	if err := ctx.Err(); err != nil {
-		return sseFail("SSEStream: context is already done", err)
+		return sseUnsuccessful("SSEStream: context is already done", err)
 	}
-	if res := s.Open(rw); res.IsError() {
-		return res
+	if wo := s.Open(rw); wo.IsError() {
+		return wo
 	}
 	for {
 		select {
 		case <-ctx.Done():
-			return sseFail("SSEStream: stream stopped, context is done", ctx.Err())
+			return sseUnsuccessful("SSEStream: stream stopped, context is done", ctx.Err())
 		case v, ok := <-ch:
 			if !ok {
 				return New().OK().WithMessage("SSEStream: stream completed")
 			}
 			// select picks randomly when both are ready; never send after cancellation.
 			if err := ctx.Err(); err != nil {
-				return sseFail("SSEStream: stream stopped, context is done", err)
+				return sseUnsuccessful("SSEStream: stream stopped, context is done", err)
 			}
 			ev := mapper(v)
 			if ev == nil {
 				continue
 			}
-			if res := s.Send(ev); res.IsError() {
-				return res
+			if wo := s.Send(ev); wo.IsError() {
+				return wo
 			}
 		}
 	}
@@ -706,6 +562,26 @@ func SSEStream[T any](ctx context.Context, s *SSEWriter, rw http.ResponseWriter,
 
 // Stream is the non-generic form of [SSEStream] for a channel of any values. See [SSEStream]
 // for the return values.
+//
+// Example:
+//
+//	func handler(rw http.ResponseWriter, r *http.Request) {
+//	    tokens := make(chan any)
+//	    go func() {
+//	        defer close(tokens)
+//	        for _, tok := range []string{"Hello", "World"} {
+//	            tokens <- tok
+//	        }
+//	    }()
+//	    res := replify.New().OK().SSE().Stream(r.Context(), rw, tokens,
+//	        func(v any) *replify.SSEEvent {
+//	            if s, ok := v.(string); ok {
+//	                return replify.NewSSEEvent().WithEvent("token").WithData(s)
+//	            }
+//	            return nil
+//	        })
+//	    _ = res // res.Cause() is context.Canceled when the client left
+//	}
 func (s *SSEWriter) Stream(ctx context.Context, rw http.ResponseWriter, ch <-chan any, mapper func(any) *SSEEvent) *wrapper {
 	return SSEStream(ctx, s, rw, ch, mapper)
 }

@@ -1,11 +1,13 @@
 package replify_test
 
 import (
+	"context"
 	"errors"
 	"net/http"
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/polarixa/replify"
 )
@@ -169,6 +171,48 @@ func TestSSEWriter_Open_FlushUnsupported(t *testing.T) {
 	}
 	if pw.status != 0 || pw.body.Len() != 0 || len(pw.h) != 0 {
 		t.Fatalf("nothing may be written: status=%d body=%q headers=%v", pw.status, pw.body.String(), pw.h)
+	}
+}
+
+// TestSSEWriter_FailureStatuses checks the HTTP status carried by each kind of failure.
+func TestSSEWriter_FailureStatuses(t *testing.T) {
+	t.Parallel()
+
+	// 400: invalid event.
+	cw := newCountingWriter()
+	s := replify.New().OK().SSE().WithEnvelope(replify.SSEEnvelopeNone)
+	_ = s.Open(cw)
+	if res := s.Send(replify.NewSSEEvent().WithEvent("a\nb")); res.StatusCode() != http.StatusBadRequest {
+		t.Errorf("invalid event: status = %d, want 400", res.StatusCode())
+	}
+	// 415: writer cannot flush.
+	if res := replify.New().OK().SSE().Open(newPlainWriter()); res.StatusCode() != http.StatusUnsupportedMediaType {
+		t.Errorf("flush unsupported: status = %d, want 415", res.StatusCode())
+	}
+	// 500: write failure.
+	cw.failAfter = 0
+	if res := s.Send(replify.NewSSEEvent().WithData("x")); res.StatusCode() != http.StatusInternalServerError {
+		t.Errorf("write error: status = %d, want 500", res.StatusCode())
+	}
+	// 409: Send before Open. 406: nothing to stream (nil writer).
+	if res := replify.New().OK().SSE().Send(replify.NewSSEEvent().WithData("x")); res.StatusCode() != http.StatusConflict {
+		t.Errorf("not open: status = %d, want 409", res.StatusCode())
+	}
+	var nilWriter *replify.SSEWriter
+	if res := nilWriter.Open(httptest.NewRecorder()); res.StatusCode() != http.StatusNotAcceptable {
+		t.Errorf("nil writer: status = %d, want 406", res.StatusCode())
+	}
+	// 499 / 408: context canceled / deadline.
+	ch := make(chan int)
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	if res := replify.SSEStream(ctx, rawSSE(), httptest.NewRecorder(), ch, toEvent); res.StatusCode() != 499 {
+		t.Errorf("canceled: status = %d, want 499", res.StatusCode())
+	}
+	dctx, dcancel := context.WithDeadline(context.Background(), time.Now().Add(-time.Second))
+	defer dcancel()
+	if res := replify.SSEStream(dctx, rawSSE(), httptest.NewRecorder(), ch, toEvent); res.StatusCode() != http.StatusRequestTimeout {
+		t.Errorf("deadline: status = %d, want 408", res.StatusCode())
 	}
 }
 
