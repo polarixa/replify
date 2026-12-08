@@ -25,6 +25,16 @@ func ExampleSSEEvent_Encode_multiline() {
 	// Output: "data: line one\ndata: line two\n\n"
 }
 
+func ExampleSSEEvent_WithTransliteration() {
+	b, _ := replify.NewSSEEvent().
+		WithTransliteration(). // opt-in: text fields become plain ASCII
+		WithEvent("sự kiện").
+		WithData("xin chào").
+		Encode()
+	fmt.Printf("%q\n", b)
+	// Output: "event: su kien\ndata: xin chao\n\n"
+}
+
 func ExampleSSEEvent_Encode_keepAlive() {
 	b, _ := replify.NewSSEEvent().WithComment("keep-alive").Encode()
 	fmt.Printf("%q\n", b)

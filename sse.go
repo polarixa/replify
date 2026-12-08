@@ -12,6 +12,7 @@ import (
 
 	"github.com/polarixa/replify/pkg/encoding"
 	"github.com/polarixa/replify/pkg/strchain"
+	"github.com/polarixa/replify/pkg/translit"
 )
 
 // ErrSSEInvalidField is returned (wrapped) when an [SSEEvent] cannot be encoded safely: an
@@ -70,6 +71,7 @@ type SSEEvent struct {
 	hasID    bool
 	hasEvent bool
 	hasComm  bool
+	ascii    bool // opt-in: transliterate text fields to ASCII on Encode
 }
 
 // NewSSEEvent creates an empty [SSEEvent].
@@ -132,6 +134,48 @@ func (e *SSEEvent) WithComment(text string) *SSEEvent {
 	}
 	e.comment, e.hasComm = text, true
 	return e
+}
+
+// WithTransliteration opts in to ASCII output: on Encode the event name, id, comment and any
+// string or []byte data are transliterated to 7-bit ASCII with [translit] (for example
+// "xin chào" becomes "xin chao"; characters without a mapping are dropped). It is off by
+// default, because the stream is UTF-8 and clients decode it fine; use it only for consumers
+// that need plain ASCII.
+//
+// Data that is JSON-encoded (maps, structs, ...) and the envelope are NOT transliterated: a
+// replacement could contain a quote or backslash and break the JSON. Transliterate such values
+// yourself, or pass them as a string. Transliteration runs before the line-break checks, so a
+// replacement can never smuggle a line break into an event name or id.
+func (e *SSEEvent) WithTransliteration() *SSEEvent {
+	if e == nil {
+		return e
+	}
+	e.ascii = true
+	return e
+}
+
+// text returns s as valid UTF-8, transliterated to ASCII when [SSEEvent.WithTransliteration] is set.
+func (e *SSEEvent) text(s string) string {
+	s = sseValidUTF8(s)
+	if e.ascii {
+		s = translit.Unidecode(s)
+	}
+	return s
+}
+
+// dataValue returns the payload to encode: string and []byte values are transliterated when
+// [SSEEvent.WithTransliteration] is set, anything else is returned as is.
+func (e *SSEEvent) dataValue() any {
+	if !e.ascii {
+		return e.data
+	}
+	switch d := e.data.(type) {
+	case string:
+		return e.text(d)
+	case []byte:
+		return e.text(string(d))
+	}
+	return e.data
 }
 
 // ID returns the event id.
@@ -199,7 +243,7 @@ func (e *SSEEvent) encode() ([]byte, error) {
 	if e == nil {
 		return nil, fmt.Errorf("%w: nil event", ErrSSEInvalidField)
 	}
-	payload, hasData, err := ssePayload(e.data)
+	payload, hasData, err := ssePayload(e.dataValue())
 	if err != nil {
 		return nil, err
 	}
@@ -208,10 +252,11 @@ func (e *SSEEvent) encode() ([]byte, error) {
 
 // encodeWith renders the event using an already resolved data payload.
 func (e *SSEEvent) encodeWith(payload string, hasData bool) ([]byte, error) {
-	if e.hasID && strings.ContainsAny(e.id, "\r\n\x00") {
+	id, event := e.text(e.id), e.text(e.event)
+	if e.hasID && strings.ContainsAny(id, "\r\n\x00") {
 		return nil, fmt.Errorf("%w: id must not contain CR, LF or NUL", ErrSSEInvalidField)
 	}
-	if e.hasEvent && strings.ContainsAny(e.event, "\r\n") {
+	if e.hasEvent && strings.ContainsAny(event, "\r\n") {
 		return nil, fmt.Errorf("%w: event must not contain CR or LF", ErrSSEInvalidField)
 	}
 	hasRetry := e.retry > 0
@@ -221,15 +266,15 @@ func (e *SSEEvent) encodeWith(payload string, hasData bool) ([]byte, error) {
 
 	sw := strchain.New()
 	if e.hasComm {
-		for _, line := range sseSplitLines(sseValidUTF8(e.comment)) {
+		for _, line := range sseSplitLines(e.text(e.comment)) {
 			sseWriteField(sw, "", line) // a comment is a line starting with ":"
 		}
 	}
 	if e.hasID {
-		sseWriteField(sw, "id", sseValidUTF8(e.id))
+		sseWriteField(sw, "id", id)
 	}
 	if e.hasEvent {
-		sseWriteField(sw, "event", sseValidUTF8(e.event))
+		sseWriteField(sw, "event", event)
 	}
 	if hasRetry {
 		sseWriteField(sw, "retry", strconv.Itoa(e.retry))
@@ -499,7 +544,7 @@ func (s *SSEWriter) encodeLocked(ev *SSEEvent) ([]byte, error) {
 		return ev.encode()
 	}
 	// Reuse the snapshot map: Send holds s.mu, so only one event is encoded at a time.
-	s.base["data"] = ev.data
+	s.base["data"] = ev.dataValue()
 	payload, err := encoding.MarshalJSON(s.base)
 	delete(s.base, "data")
 	if err != nil {

@@ -136,6 +136,40 @@ func TestSSEEvent_Encode_Table(t *testing.T) {
 	}
 }
 
+func TestSSEEvent_WithTransliteration(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name string
+		ev   *replify.SSEEvent
+		want string
+	}{
+		{"all text fields", replify.NewSSEEvent().WithTransliteration().WithComment("ghi chú").WithID("mã-1").
+			WithEvent("sự kiện").WithData("xin chào 世界"), ": ghi chu\nid: ma-1\nevent: su kien\ndata: xin chao Shi Jie \n\n"},
+		{"bytes data", replify.NewSSEEvent().WithTransliteration().WithData([]byte("café")), "data: cafe\n\n"},
+		{"json data untouched", replify.NewSSEEvent().WithTransliteration().WithData(map[string]string{"k": "chào"}),
+			"data: {\"k\":\"chào\"}\n\n"},
+		{"off by default", replify.NewSSEEvent().WithData("chào"), "data: chào\n\n"},
+		{"multiline", replify.NewSSEEvent().WithTransliteration().WithData("é\nà"), "data: e\ndata: a\n\n"},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			got, res := tc.ev.Encode()
+			if err := resErr(res); err != nil {
+				t.Fatal(err)
+			}
+			if string(got) != tc.want {
+				t.Fatalf("Encode() = %q, want %q", got, tc.want)
+			}
+		})
+	}
+
+	var nilEv *replify.SSEEvent
+	if nilEv.WithTransliteration() != nil {
+		t.Fatal("WithTransliteration on nil must return nil")
+	}
+}
+
 func TestSSEEvent_Encode_RejectsInjection(t *testing.T) {
 	t.Parallel()
 
@@ -260,6 +294,24 @@ func FuzzSSEEvent_Encode(f *testing.F) {
 		evs := parseSSE(strings.NewReader(s))
 		if len(evs) != 1 {
 			t.Fatalf("parsed %d events from %q", len(evs), s)
+		}
+		// The transliterated variant must stay well-formed and be pure ASCII.
+		asc, ares := replify.NewSSEEvent().WithID(id).WithEvent(event).WithData(data).WithComment(comment).
+			WithRetry(retry).WithTransliteration().Encode()
+		if ares.IsError() {
+			if !errors.Is(ares.Cause(), replify.ErrSSEInvalidField) {
+				t.Fatalf("unexpected transliterated error: %v", ares.Cause())
+			}
+		} else {
+			for i := 0; i < len(asc); i++ {
+				if asc[i] >= 0x80 {
+					t.Fatalf("non-ASCII byte in transliterated output %q", asc)
+				}
+			}
+			if !strings.HasSuffix(string(asc), "\n\n") || strings.Contains(strings.TrimSuffix(string(asc), "\n"), "\n\n") ||
+				len(parseSSE(strings.NewReader(string(asc)))) != 1 {
+				t.Fatalf("malformed transliterated output %q", asc)
+			}
 		}
 		want := strings.ToValidUTF8(strings.ReplaceAll(strings.ReplaceAll(data, "\r\n", "\n"), "\r", "\n"), "�")
 		if evs[0].Data != want {

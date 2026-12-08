@@ -33,7 +33,8 @@ reorganises files internally is not marked as breaking.
   replify envelope can be sent once (default), never, or with every event. Added `MediaTypeTextEventStream`,
   `HeaderXAccelBuffering`, `ErrSSEInvalidField`, `ErrSSENotStreamable`, `ErrSSENotOpen` and `ErrSSEFlushUnsupported`.
   Every SSE function reports its outcome as a `*wrapper` (`Encode` returns `([]byte, *wrapper)`), with the error
-  and a matching status (400, 408, 499, 500) carried inside it. The change is additive and uses only the standard library.
+  and a matching status (400, 408, 499, 500) carried inside it. `SSEEvent.WithTransliteration` is an opt-in that transliterates text fields to ASCII with
+  `pkg/translit`; the encoder does not transliterate by default. The change is additive and uses only the standard library.
 
 ## [v1.0.59] - 2026-12-08
 
