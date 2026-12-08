@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/polarixa/replify/pkg/encoding"
+	"github.com/polarixa/replify/pkg/strchain"
 )
 
 // ErrSSEInvalidField is returned (wrapped) when an [SSEEvent] cannot be encoded safely: an
@@ -218,49 +219,38 @@ func (e *SSEEvent) encodeWith(payload string, hasData bool) ([]byte, error) {
 		return nil, fmt.Errorf("%w: event has no fields", ErrSSEInvalidField)
 	}
 
-	var b strings.Builder
+	sw := strchain.New()
 	if e.hasComm {
 		for _, line := range sseSplitLines(sseValidUTF8(e.comment)) {
-			b.WriteByte(':')
-			if line != "" {
-				b.WriteByte(' ')
-				b.WriteString(line)
-			}
-			b.WriteByte('\n')
+			sseWriteField(sw, "", line) // a comment is a line starting with ":"
 		}
 	}
 	if e.hasID {
-		b.WriteString("id:")
-		sseWriteValue(&b, sseValidUTF8(e.id))
-		b.WriteByte('\n')
+		sseWriteField(sw, "id", sseValidUTF8(e.id))
 	}
 	if e.hasEvent {
-		b.WriteString("event:")
-		sseWriteValue(&b, sseValidUTF8(e.event))
-		b.WriteByte('\n')
+		sseWriteField(sw, "event", sseValidUTF8(e.event))
 	}
 	if hasRetry {
-		b.WriteString("retry: ")
-		b.WriteString(strconv.Itoa(e.retry))
-		b.WriteByte('\n')
+		sseWriteField(sw, "retry", strconv.Itoa(e.retry))
 	}
 	if hasData {
 		for _, line := range sseSplitLines(sseValidUTF8(payload)) {
-			b.WriteString("data:")
-			sseWriteValue(&b, line)
-			b.WriteByte('\n')
+			sseWriteField(sw, "data", line)
 		}
 	}
-	b.WriteByte('\n')
-	return []byte(b.String()), nil
+	sw.Line("") // the blank line that ends the event
+	return sw.Bytes(), nil
 }
 
-// sseWriteValue writes " value" (or nothing for an empty value).
-func sseWriteValue(b *strings.Builder, v string) {
-	if v != "" {
-		b.WriteByte(' ')
-		b.WriteString(v)
+// sseWriteField writes one "name: value" line; an empty value is written as "name:" and an
+// empty name produces a comment line (":" or ": text").
+func sseWriteField(sw strchain.Weaver, name, value string) {
+	sw.Append(name).Append(":")
+	if value != "" {
+		sw.Space().Append(value)
 	}
+	sw.Line("")
 }
 
 // sseSplitLines splits on \r\n, \r and \n, keeping empty lines; a trailing line break
