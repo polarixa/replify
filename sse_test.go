@@ -11,6 +11,21 @@ import (
 	"github.com/polarixa/replify"
 )
 
+// sseRes is the part of a replify *wrapper the SSE tests inspect (the type itself is unexported).
+type sseRes interface {
+	IsError() bool
+	Cause() error
+	StatusCode() int
+}
+
+// resErr converts an SSE result wrapper to the error it carries (nil on success).
+func resErr(r sseRes) error {
+	if !r.IsError() {
+		return nil
+	}
+	return r.Cause()
+}
+
 // sseParsed is one event as a spec-compliant client would dispatch it.
 type sseParsed struct {
 	ID, Event, Data string
@@ -109,7 +124,8 @@ func TestSSEEvent_Encode_Table(t *testing.T) {
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
-			got, err := tc.ev.Encode()
+			got, res := tc.ev.Encode()
+			err := resErr(res)
 			if err != nil {
 				t.Fatalf("Encode() error: %v", err)
 			}
@@ -137,7 +153,8 @@ func TestSSEEvent_Encode_RejectsInjection(t *testing.T) {
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
-			got, err := tc.ev.Encode()
+			got, res := tc.ev.Encode()
+			err := resErr(res)
 			if !errors.Is(err, replify.ErrSSEInvalidField) {
 				t.Fatalf("Encode() = %q, %v; want ErrSSEInvalidField", got, err)
 			}
@@ -145,7 +162,8 @@ func TestSSEEvent_Encode_RejectsInjection(t *testing.T) {
 	}
 
 	// A comment may contain line breaks but can never inject a field.
-	got, err := replify.NewSSEEvent().WithComment("x\ndata: evil\r\nevent: evil").Encode()
+	got, res := replify.NewSSEEvent().WithComment("x\ndata: evil\r\nevent: evil").Encode()
+	err := resErr(res)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -159,7 +177,8 @@ func TestSSEEvent_Encode_MarshalError(t *testing.T) {
 	t.Parallel()
 
 	for name, v := range map[string]any{"chan": make(chan int), "func": func() {}} {
-		got, err := replify.NewSSEEvent().WithData(v).Encode()
+		got, res := replify.NewSSEEvent().WithData(v).Encode()
+		err := resErr(res)
 		if err == nil {
 			t.Fatalf("%s: Encode() = %q, want error", name, got)
 		}
@@ -186,7 +205,8 @@ func TestSSEEvent_RoundTrip(t *testing.T) {
 	var sb strings.Builder
 	datas := []string{"one", "two\nlines", "a\n\nb", "trailing\n", "世界"}
 	for i, d := range datas {
-		b, err := replify.NewSSEEvent().WithID(strconv.Itoa(i)).WithEvent("e").WithRetry(100 + i).WithData(d).Encode()
+		b, res := replify.NewSSEEvent().WithID(strconv.Itoa(i)).WithEvent("e").WithRetry(100 + i).WithData(d).Encode()
+		err := resErr(res)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -212,7 +232,8 @@ func FuzzSSEEvent_Encode(f *testing.F) {
 	f.Add("1\n2", "e\r", "d", "", 0)
 	f.Fuzz(func(t *testing.T, id, event, data, comment string, retry int) {
 		ev := replify.NewSSEEvent().WithID(id).WithEvent(event).WithData(data).WithComment(comment).WithRetry(retry)
-		out, err := ev.Encode()
+		out, res := ev.Encode()
+		err := resErr(res)
 		if err != nil {
 			if !errors.Is(err, replify.ErrSSEInvalidField) {
 				t.Fatalf("unexpected error type: %v", err)

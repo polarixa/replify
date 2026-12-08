@@ -32,7 +32,8 @@ reorganises files internally is not marked as breaking.
   one by one through `http.ResponseController`, the stream stops on context cancellation or a write error, and the
   replify envelope can be sent once (default), never, or with every event. Added `MediaTypeTextEventStream`,
   `HeaderXAccelBuffering`, `ErrSSEInvalidField`, `ErrSSENotStreamable`, `ErrSSENotOpen` and `ErrSSEFlushUnsupported`.
-  The change is additive and uses only the standard library.
+  Every SSE function reports its outcome as a `*wrapper` (`Encode` returns `([]byte, *wrapper)`), with the error
+  and a matching status (400, 408, 499, 500) carried inside it. The change is additive and uses only the standard library.
 
 ## [v1.0.59] - 2026-12-08
 

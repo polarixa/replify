@@ -63,7 +63,7 @@ func TestSSEWriter_Open_Headers(t *testing.T) {
 	cw.Header().Set("Content-Length", "99")           // must be removed
 	cw.Header().Set("X-Custom", "before-first-write") // must survive and be sent
 	s := replify.New().OK().WithMessage("hi").SSE()
-	if err := s.Open(cw); err != nil {
+	if err := resErr(s.Open(cw)); err != nil {
 		t.Fatalf("Open() error: %v", err)
 	}
 	res := cw.Result()
@@ -100,7 +100,7 @@ func TestSSEWriter_Options(t *testing.T) {
 
 	rec := httptest.NewRecorder()
 	s := replify.New().OK().SSE().WithKeepAliveHeader().WithoutAccelBuffering().WithWriteTimeout(1e9)
-	if err := s.Open(rec); err != nil {
+	if err := resErr(s.Open(rec)); err != nil {
 		t.Fatal(err)
 	}
 	h := rec.Result().Header
@@ -110,7 +110,7 @@ func TestSSEWriter_Options(t *testing.T) {
 	if h.Get("X-Accel-Buffering") != "" {
 		t.Error("X-Accel-Buffering must be omitted")
 	}
-	if err := s.Send(replify.NewSSEEvent().WithData("x")); err != nil {
+	if err := resErr(s.Send(replify.NewSSEEvent().WithData("x"))); err != nil {
 		t.Fatalf("Send with write timeout on a recorder: %v", err)
 	}
 }
@@ -120,11 +120,11 @@ func TestSSEWriter_Open_OpenTwiceIsNoop(t *testing.T) {
 
 	cw := newCountingWriter()
 	s := replify.New().OK().SSE()
-	if err := s.Open(cw); err != nil {
+	if err := resErr(s.Open(cw)); err != nil {
 		t.Fatal(err)
 	}
 	flushesAfterOpen := cw.flushes
-	if err := s.Open(cw); err != nil {
+	if err := resErr(s.Open(cw)); err != nil {
 		t.Fatalf("second Open: %v", err)
 	}
 	if cw.flushes != flushesAfterOpen {
@@ -141,7 +141,7 @@ func TestSSEWriter_Open_NonSuccessWritesJSON(t *testing.T) {
 		"204": func() *replify.SSEWriter { return replify.New().NoContent().SSE() },
 	} {
 		rec := httptest.NewRecorder()
-		err := w().Open(rec)
+		err := resErr(w().Open(rec))
 		if !errors.Is(err, replify.ErrSSENotStreamable) {
 			t.Fatalf("%s: err = %v, want ErrSSENotStreamable", name, err)
 		}
@@ -163,7 +163,7 @@ func TestSSEWriter_Open_FlushUnsupported(t *testing.T) {
 	t.Parallel()
 
 	pw := newPlainWriter()
-	err := replify.New().OK().SSE().Open(pw)
+	err := resErr(replify.New().OK().SSE().Open(pw))
 	if !errors.Is(err, replify.ErrSSEFlushUnsupported) {
 		t.Fatalf("err = %v, want ErrSSEFlushUnsupported", err)
 	}
@@ -176,16 +176,16 @@ func TestSSEWriter_Open_NilInputs(t *testing.T) {
 	t.Parallel()
 
 	var s *replify.SSEWriter
-	if err := s.Open(httptest.NewRecorder()); !errors.Is(err, replify.ErrSSENotStreamable) {
+	if err := resErr(s.Open(httptest.NewRecorder())); !errors.Is(err, replify.ErrSSENotStreamable) {
 		t.Fatalf("nil writer Open: %v", err)
 	}
-	if err := s.Send(replify.NewSSEEvent().WithData("x")); err == nil {
+	if err := resErr(s.Send(replify.NewSSEEvent().WithData("x"))); err == nil {
 		t.Fatal("nil writer Send must fail")
 	}
-	if err := replify.New().OK().SSE().Open(nil); err == nil {
+	if err := resErr(replify.New().OK().SSE().Open(nil)); err == nil {
 		t.Fatal("nil ResponseWriter must fail")
 	}
-	if err := replify.New().OK().SSE().Send(replify.NewSSEEvent().WithData("x")); !errors.Is(err, replify.ErrSSENotOpen) {
+	if err := resErr(replify.New().OK().SSE().Send(replify.NewSSEEvent().WithData("x"))); !errors.Is(err, replify.ErrSSENotOpen) {
 		t.Fatalf("Send before Open: %v", err)
 	}
 }
@@ -195,11 +195,11 @@ func TestSSEWriter_Send_FlushesPerEvent(t *testing.T) {
 
 	cw := newCountingWriter()
 	s := replify.New().OK().SSE().WithEnvelope(replify.SSEEnvelopeNone)
-	if err := s.Open(cw); err != nil {
+	if err := resErr(s.Open(cw)); err != nil {
 		t.Fatal(err)
 	}
 	for i := 0; i < 3; i++ {
-		if err := s.Send(replify.NewSSEEvent().WithData("x")); err != nil {
+		if err := resErr(s.Send(replify.NewSSEEvent().WithData("x"))); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -219,17 +219,17 @@ func TestSSEWriter_Send_ErrorsAndInjection(t *testing.T) {
 
 	cw := newCountingWriter()
 	s := replify.New().OK().SSE().WithEnvelope(replify.SSEEnvelopeNone)
-	if err := s.Open(cw); err != nil {
+	if err := resErr(s.Open(cw)); err != nil {
 		t.Fatal(err)
 	}
-	if err := s.Send(replify.NewSSEEvent().WithEvent("a\nb")); !errors.Is(err, replify.ErrSSEInvalidField) {
+	if err := resErr(s.Send(replify.NewSSEEvent().WithEvent("a\nb"))); !errors.Is(err, replify.ErrSSEInvalidField) {
 		t.Fatalf("injection: %v", err)
 	}
 	if cw.Body.Len() != 0 {
 		t.Fatalf("rejected event must not write anything, got %q", cw.Body.String())
 	}
 	cw.failAfter = 0
-	if err := s.Send(replify.NewSSEEvent().WithData("x")); err == nil {
+	if err := resErr(s.Send(replify.NewSSEEvent().WithData("x"))); err == nil {
 		t.Fatal("write error must be returned")
 	}
 }
@@ -239,7 +239,7 @@ func TestSSEWriter_UnwrapChain(t *testing.T) {
 
 	cw := newCountingWriter()
 	w := &unwrapWriter{inner: &unwrapWriter{inner: cw}} // Flusher only reachable through Unwrap
-	if err := replify.New().OK().WriteSSE(w, replify.NewSSEEvent().WithData("hi")); err != nil {
+	if err := resErr(replify.New().OK().WriteSSE(w, replify.NewSSEEvent().WithData("hi"))); err != nil {
 		t.Fatalf("WriteSSE through Unwrap: %v", err)
 	}
 	if cw.flushes != 3 { // headers + envelope + event
@@ -255,10 +255,10 @@ func TestWrapper_WriteSSE(t *testing.T) {
 	t.Parallel()
 
 	rec := httptest.NewRecorder()
-	err := replify.New().OK().WriteSSE(rec,
+	err := resErr(replify.New().OK().WriteSSE(rec,
 		replify.NewSSEEvent().WithEvent("token").WithID("msg-123").WithData(map[string]string{"content": "Hello"}).WithRetry(3000),
 		nil,
-		replify.NewSSEEvent().WithComment("done"))
+		replify.NewSSEEvent().WithComment("done")))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -287,7 +287,7 @@ func TestSSEWriter_Envelope_Modes(t *testing.T) {
 	t.Run("initial (default)", func(t *testing.T) {
 		rec := httptest.NewRecorder()
 		s := newW()
-		if err := s.Open(rec); err != nil {
+		if err := resErr(s.Open(rec)); err != nil {
 			t.Fatal(err)
 		}
 		_ = s.Send(replify.NewSSEEvent().WithEvent("token").WithData(payload))

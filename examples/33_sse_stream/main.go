@@ -63,10 +63,10 @@ func handler(rw http.ResponseWriter, r *http.Request) {
 
 	// The default envelope mode sends the replify envelope once, as the first event.
 	stream := replify.New().OK().WithMessage("Streaming AI response").SSE()
-	err := replify.SSEStream(r.Context(), stream, rw, tokens, func(tok string) *replify.SSEEvent {
+	res := replify.SSEStream(r.Context(), stream, rw, tokens, func(tok string) *replify.SSEEvent {
 		return replify.NewSSEEvent().WithEvent("token").WithData(map[string]string{"content": tok})
 	})
-	if err != nil {
-		fmt.Fprintln(os.Stderr, "stream ended:", err)
+	if res.IsError() { // for example context.Canceled (499) when the client left
+		fmt.Fprintln(os.Stderr, "stream ended:", res.Cause())
 	}
 }

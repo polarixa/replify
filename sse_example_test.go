@@ -34,7 +34,7 @@ func ExampleSSEEvent_Encode_keepAlive() {
 func ExampleSSEWriter_Send() {
 	rec := httptest.NewRecorder() // in a handler this is the http.ResponseWriter
 	s := replify.New().OK().SSE().WithEnvelope(replify.SSEEnvelopeNone)
-	if err := s.Open(rec); err != nil {
+	if res := s.Open(rec); res.IsError() {
 		return
 	}
 	_ = s.Send(replify.NewSSEEvent().WithEvent("token").WithData("Hello"))
@@ -55,15 +55,15 @@ func ExampleSSEStream() {
 	}()
 
 	rec := httptest.NewRecorder() // in a handler: rw, with r.Context() instead of Background
-	err := replify.SSEStream(context.Background(),
+	res := replify.SSEStream(context.Background(),
 		replify.New().OK().SSE().WithEnvelope(replify.SSEEnvelopeNone),
 		rec, tokens,
 		func(tok string) *replify.SSEEvent {
 			return replify.NewSSEEvent().WithEvent("token").WithData(tok)
 		})
-	fmt.Println(err)
+	fmt.Println(res.IsError())
 	fmt.Printf("%q\n", rec.Body.String())
 	// Output:
-	// <nil>
+	// false
 	// "event: token\ndata: Hel\n\nevent: token\ndata: lo\n\n"
 }

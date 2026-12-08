@@ -35,7 +35,7 @@ func TestSSEStream_OrderAndCloseEndsCleanly(t *testing.T) {
 		}
 	}()
 	cw := newCountingWriter()
-	if err := replify.SSEStream(context.Background(), rawSSE(), cw, ch, toEvent); err != nil {
+	if err := resErr(replify.SSEStream(context.Background(), rawSSE(), cw, ch, toEvent)); err != nil {
 		t.Fatalf("SSEStream() = %v, want nil", err)
 	}
 	want := "id: 1\ndata: 1\n\nid: 2\ndata: 2\n\nid: 3\ndata: 3\n\n"
@@ -56,12 +56,12 @@ func TestSSEStream_MapperNilSkips(t *testing.T) {
 	}
 	close(ch)
 	rec := httptest.NewRecorder()
-	err := replify.SSEStream(context.Background(), rawSSE(), rec, ch, func(v int) *replify.SSEEvent {
+	err := resErr(replify.SSEStream(context.Background(), rawSSE(), rec, ch, func(v int) *replify.SSEEvent {
 		if v%2 == 1 {
 			return nil
 		}
 		return toEvent(v)
-	})
+	}))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -76,7 +76,7 @@ func TestSSEStream_ContextCancelStopsPromptly(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	ch := make(chan int) // never sends
 	done := make(chan error, 1)
-	go func() { done <- replify.SSEStream(ctx, rawSSE(), httptest.NewRecorder(), ch, toEvent) }()
+	go func() { done <- resErr(replify.SSEStream(ctx, rawSSE(), httptest.NewRecorder(), ch, toEvent)) }()
 	time.Sleep(20 * time.Millisecond)
 	cancel()
 	select {
@@ -97,7 +97,7 @@ func TestSSEStream_CancelledBeforeStartWritesNothing(t *testing.T) {
 	rec := httptest.NewRecorder()
 	ch := make(chan int, 1)
 	ch <- 1
-	if err := replify.SSEStream(ctx, rawSSE(), rec, ch, toEvent); !errors.Is(err, context.Canceled) {
+	if err := resErr(replify.SSEStream(ctx, rawSSE(), rec, ch, toEvent)); !errors.Is(err, context.Canceled) {
 		t.Fatalf("err = %v", err)
 	}
 	if rec.Body.Len() != 0 || rec.Flushed {
@@ -114,7 +114,7 @@ func TestSSEStream_WriteErrorStops(t *testing.T) {
 	for i := 1; i <= 5; i++ {
 		ch <- i
 	}
-	err := replify.SSEStream(context.Background(), rawSSE(), cw, ch, toEvent)
+	err := resErr(replify.SSEStream(context.Background(), rawSSE(), cw, ch, toEvent))
 	if err == nil || !strings.Contains(err.Error(), "broken pipe") {
 		t.Fatalf("err = %v, want write error", err)
 	}
@@ -128,8 +128,8 @@ func TestSSEStream_InvalidEventStops(t *testing.T) {
 
 	ch := make(chan int, 1)
 	ch <- 1
-	err := replify.SSEStream(context.Background(), rawSSE(), httptest.NewRecorder(), ch,
-		func(int) *replify.SSEEvent { return replify.NewSSEEvent().WithEvent("a\nb") })
+	err := resErr(replify.SSEStream(context.Background(), rawSSE(), httptest.NewRecorder(), ch,
+		func(int) *replify.SSEEvent { return replify.NewSSEEvent().WithEvent("a\nb") }))
 	if !errors.Is(err, replify.ErrSSEInvalidField) {
 		t.Fatalf("err = %v", err)
 	}
@@ -139,15 +139,15 @@ func TestSSEStream_BadArguments(t *testing.T) {
 	t.Parallel()
 
 	ch := make(chan int)
-	if err := replify.SSEStream(context.Background(), rawSSE(), httptest.NewRecorder(), nil, toEvent); err == nil {
+	if err := resErr(replify.SSEStream(context.Background(), rawSSE(), httptest.NewRecorder(), nil, toEvent)); err == nil {
 		t.Fatal("nil channel must fail")
 	}
-	if err := replify.SSEStream[int](context.Background(), rawSSE(), httptest.NewRecorder(), ch, nil); err == nil {
+	if err := resErr(replify.SSEStream[int](context.Background(), rawSSE(), httptest.NewRecorder(), ch, nil)); err == nil {
 		t.Fatal("nil mapper must fail")
 	}
 	// nil ctx behaves like Background.
 	close(ch)
-	if err := replify.SSEStream(nil, rawSSE(), httptest.NewRecorder(), ch, toEvent); err != nil {
+	if err := resErr(replify.SSEStream(nil, rawSSE(), httptest.NewRecorder(), ch, toEvent)); err != nil {
 		t.Fatalf("nil ctx: %v", err)
 	}
 }
@@ -157,7 +157,7 @@ func TestSSEStream_NonSuccessWrapperWritesJSON(t *testing.T) {
 
 	rec := httptest.NewRecorder()
 	ch := make(chan int)
-	err := replify.SSEStream(context.Background(), replify.New().BadRequest().WithMessage("bad").SSE(), rec, ch, toEvent)
+	err := resErr(replify.SSEStream(context.Background(), replify.New().BadRequest().WithMessage("bad").SSE(), rec, ch, toEvent))
 	if !errors.Is(err, replify.ErrSSENotStreamable) {
 		t.Fatalf("err = %v", err)
 	}
@@ -174,9 +174,9 @@ func TestSSEWriter_Stream_AnyChannel(t *testing.T) {
 	ch <- 7
 	close(ch)
 	rec := httptest.NewRecorder()
-	err := rawSSE().Stream(context.Background(), rec, ch, func(v any) *replify.SSEEvent {
+	err := resErr(rawSSE().Stream(context.Background(), rec, ch, func(v any) *replify.SSEEvent {
 		return replify.NewSSEEvent().WithEvent("update").WithData(v)
-	})
+	}))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -276,7 +276,7 @@ func TestSSEStream_ClientDisconnectMidStream(t *testing.T) {
 				}
 			}
 		}()
-		handlerErr <- replify.SSEStream(r.Context(), rawSSE(), rw, ch, toEvent)
+		handlerErr <- resErr(replify.SSEStream(r.Context(), rawSSE(), rw, ch, toEvent))
 	}))
 	defer srv.Close()
 

@@ -1508,10 +1508,10 @@ SSE is a **one-way, server-to-client** stream over plain HTTP (`Content-Type: te
 ```go
 func handler(rw http.ResponseWriter, r *http.Request) {
     s := replify.New().OK().WithMessage("Streaming AI response").SSE()
-    if err := s.Open(rw); err != nil { // headers + 200 + flush
-        return // not a 2xx wrapper: the JSON error response was already written
+    if res := s.Open(rw); res.IsError() { // headers + 200 + flush
+        return // e.g. a non-2xx wrapper: the JSON error response was already written
     }
-    _ = s.Send(replify.NewSSEEvent().
+    s.Send(replify.NewSSEEvent().
         WithEvent("token").WithID("msg-123").
         WithData(map[string]string{"content": "Hello"}).
         WithRetry(3000))
@@ -1523,16 +1523,18 @@ func handler(rw http.ResponseWriter, r *http.Request) {
 ```go
 func handler(rw http.ResponseWriter, r *http.Request) {
     tokens := generate(r.Context()) // <-chan string, closed by the sender when done
-    err := replify.SSEStream(r.Context(), replify.New().OK().SSE(), rw, tokens,
+    res := replify.SSEStream(r.Context(), replify.New().OK().SSE(), rw, tokens,
         func(tok string) *replify.SSEEvent {
             return replify.NewSSEEvent().WithEvent("token").WithData(tok) // return nil to skip
         })
-    // nil: channel closed; context.Canceled: client left; other: write/encode error
-    _ = err
+    // res.IsError() == false: channel closed; res.Cause() == context.Canceled (499): client left;
+    // otherwise a write/encode error
 }
 ```
 
 `WriteSSE(rw, events...)` is the one-shot form for a fixed list of events.
+
+**Return values.** Every SSE function reports its outcome as a `*wrapper`, like the writers do: `Open`, `Send`, `Stream`, `SSEStream` and `WriteSSE` return it alone, and `SSEEvent.Encode` returns `([]byte, *wrapper)`. Check `res.IsError()` and read `res.Cause()` (it unwraps to the sentinel, so `errors.Is(res.Cause(), replify.ErrSSENotStreamable)` works). Statuses: 200 on success, 400 for an invalid event (`ErrSSEInvalidField`), 499 when the context is canceled (client left), 408 on a deadline, the original status for a non-streamable wrapper, and 500 otherwise.
 
 **Envelope vs raw mode** (`s.WithEnvelope(...)`)
 
@@ -1544,11 +1546,11 @@ func handler(rw http.ResponseWriter, r *http.Request) {
 
 The envelope is a snapshot taken when the stream opens.
 
-**Event encoding.** Fields are `id`, `event`, `data`, `retry` and `comment`. `data` strings and `[]byte` are written as-is, `nil` writes nothing, anything else is JSON; multi-line data (`\n`, `\r\n`, `\r`) becomes one `data:` line per line. An `event` or `id` containing a line break (or an `id` containing NUL) is rejected with `ErrSSEInvalidField` so a caller cannot inject fields; multi-line comments are split into one `:` line each; `retry <= 0` is ignored. Each event is a single `Write` followed by a flush.
+**Event encoding.** Fields are `id`, `event`, `data`, `retry` and `comment`. `data` strings and `[]byte` are written as-is, `nil` writes nothing, anything else is JSON; multi-line data (`\n`, `\r\n`, `\r`) becomes one `data:` line per line. An `event` or `id` containing a line break (or an `id` containing NUL) is rejected with `ErrSSEInvalidField` (status 400) so a caller cannot inject fields; multi-line comments are split into one `:` line each; `retry <= 0` is ignored. Each event is a single `Write` followed by a flush.
 
 **Status, headers, disconnects**
 
-- A stream always starts with 200 (the status cannot change after the first flush, and `EventSource` accepts nothing else). A non-2xx or 204 wrapper does not start a stream: the normal JSON response is written and `Open` returns `ErrSSENotStreamable`. Report later failures as an `event: error` event.
+- A stream always starts with 200 (the status cannot change after the first flush, and `EventSource` accepts nothing else). A non-2xx or 204 wrapper does not start a stream: the normal JSON response is written and `Open` returns a wrapper carrying `ErrSSENotStreamable`. Report later failures as an `event: error` event.
 - Headers: `Content-Type: text/event-stream; charset=utf-8`, `Cache-Control: no-cache`, `X-Accel-Buffering: no` (`WithoutAccelBuffering()` to omit), and the wrapper's metadata headers. `Content-Length` is never set. `Connection: keep-alive` is opt-in (`WithKeepAliveHeader()`) because it is forbidden in HTTP/2.
 - Pass `r.Context()` to `SSEStream`: when the client disconnects it is cancelled and the stream stops. A write or flush error also stops it. The loop runs in your goroutine and starts none; make the producer watch `ctx` too so it never blocks on a send.
 - Flushing uses `http.ResponseController`, so it works through wrappers that implement `Unwrap`. A writer that cannot flush makes `Open` return `ErrSSEFlushUnsupported` before anything is written.
