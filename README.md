@@ -17,6 +17,7 @@
   - [Error handling with stack traces](#usage-errors)
   - [Parsing JSON back into a wrapper](#usage-parse)
   - [`fj`: JSON path extraction and transformers](#usage-fj)
+  - [Server-Sent Events (SSE) streaming](#usage-sse)
   - [WorkerGroup / Pool: concurrent execution](#usage-workergroup)
 - [API / Configuration Reference](#api-reference)
 - [Best Practices](#best-practices)
@@ -62,6 +63,7 @@
 - **JSON parsing**: parse JSON strings back into wrapper objects (`UnwrapJSON`).
 - **Framework-independent writers**: `Write`, `WriteJSON`, `WriteFile`, `WriteBinary` against `http.ResponseWriter` (`net/http`, Gin, Echo, Fiber, ...).
 - **`fj` JSON engine**: path-based extraction, search, aggregation, and transformers without full unmarshalling.
+- **Server-Sent Events**: `SSE()`, `WriteSSE`, `SSEStream` stream events over `net/http` with the replify envelope, flush per event, and stop on disconnect.
 - **Concurrent execution**: `WorkerGroup`/`Pool` fan-out and persistent worker pools with replify-native aggregated results.
 
 </details>
@@ -84,7 +86,7 @@
 
 - **GraphQL APIs**: GraphQL has its own response format.
 - **gRPC services**: Protocol Buffers define the structure.
-- **WebSocket APIs**: real-time bidirectional communication.
+- **WebSocket APIs**: real-time bidirectional communication. For one-way, server-to-client streaming (LLM tokens, live dashboards) use [Server-Sent Events](#usage-sse) instead.
 - **Simple CLIs**: overkill for command-line tools.
 - **Internal services** where custom formats are required.
 - **High-performance paths**: direct JSON encoding may be faster.
@@ -1491,6 +1493,79 @@ func main() {
 - **Transformers are global:** `AddTransformer` writes to a package-level registry; register during init to avoid data races.
 
 </details>
+
+</details>
+
+<a id="usage-sse"></a>
+
+<details>
+<summary><strong>Example: Server-Sent Events (SSE) streaming</strong></summary>
+
+SSE is a **one-way, server-to-client** stream over plain HTTP (`Content-Type: text/event-stream`), the usual choice for LLM token streaming and live dashboards. Use it instead of a normal replify response when the result arrives in pieces; use a normal response for everything else. It is not a WebSocket replacement for two-way traffic. Only the standard library (`net/http`) is used.
+
+**Minimal handler**
+
+```go
+func handler(rw http.ResponseWriter, r *http.Request) {
+    s := replify.New().OK().WithMessage("Streaming AI response").SSE()
+    if res := s.Open(rw); res.IsError() { // headers + 200 + flush
+        return // e.g. a non-2xx wrapper: the JSON error response was already written
+    }
+    s.Send(replify.NewSSEEvent().
+        WithEvent("token").WithID("msg-123").
+        WithData(map[string]string{"content": "Hello"}).
+        WithRetry(3000))
+}
+```
+
+**Streaming from a channel**
+
+```go
+func handler(rw http.ResponseWriter, r *http.Request) {
+    tokens := generate(r.Context()) // <-chan string, closed by the sender when done
+    res := replify.SSEStream(r.Context(), replify.New().OK().SSE(), rw, tokens,
+        func(tok string) *replify.SSEEvent {
+            return replify.NewSSEEvent().WithEvent("token").WithData(tok) // return nil to skip
+        })
+    // res.IsError() == false: channel closed; res.Cause() == context.Canceled (499): client left;
+    // otherwise a write/encode error
+}
+```
+
+`WriteSSE(rw, events...)` is the one-shot form for a fixed list of events.
+
+**Return values.** Every SSE function reports its outcome as a `*wrapper`, like the writers do: `Open`, `Send`, `Stream`, `SSEStream` and `WriteSSE` return it alone, and `SSEEvent.Encode` returns `([]byte, *wrapper)`. Check `res.IsError()` and read `res.Cause()` (it unwraps to the sentinel, so `errors.Is(res.Cause(), replify.ErrSSENotStreamable)` works). Statuses: 200 on success, 400 for an invalid event (`ErrSSEInvalidField`), 415 when the `ResponseWriter` cannot flush (`ErrSSEFlushUnsupported`), 406 when there is no wrapper to stream (`ErrSSENotStreamable` from a nil writer), 409 for a `Send` before `Open` (`ErrSSENotOpen`), 499 when the context is canceled (client left), 408 on a deadline, the original status for a non-streamable wrapper, and 500 otherwise.
+
+**Envelope vs raw mode** (`s.WithEnvelope(...)`)
+
+| Mode                           | What goes in `data:`                                                                                                       |
+| ------------------------------ | -------------------------------------------------------------------------------------------------------------------------- |
+| `SSEEnvelopeInitial` (default) | The envelope (`header`, `meta`, `message`, `debug`, ...) once, as a first `event: sse:initial:envelope`; then raw payloads |
+| `SSEEnvelopeNone`              | Raw payloads only                                                                                                          |
+| `SSEEnvelopeEach`              | Every event wraps its payload in the full envelope (one envelope serialization per event: expensive)                       |
+
+The envelope is a snapshot taken when the stream opens.
+
+**ASCII output (opt-in).** The stream is UTF-8 and is not altered by default. For consumers that need plain ASCII, call `WithTransliteration()` on an event: the event name, id, comment and string or `[]byte` data are transliterated with `pkg/translit` (`"xin chào"` becomes `"xin chao"`, unmapped characters are dropped). JSON-encoded data and the envelope are not transliterated, because a replacement could break the JSON.
+
+**Event encoding.** Fields are `id`, `event`, `data`, `retry` and `comment`. `data` strings, `[]byte` and basic scalars (bool, integers, floats; converted with `pkg/conv`) are written as plain text, `nil` writes nothing, anything else is JSON; multi-line data (`\n`, `\r\n`, `\r`) becomes one `data:` line per line. An `event` or `id` containing a line break (or an `id` containing NUL) is rejected with `ErrSSEInvalidField` (status 400) so a caller cannot inject fields; multi-line comments are split into one `:` line each; `retry <= 0` is ignored. Each event is a single `Write` followed by a flush.
+
+**Status, headers, disconnects**
+
+- A stream always starts with 200 (the status cannot change after the first flush, and `EventSource` accepts nothing else). A non-2xx or 204 wrapper does not start a stream: the normal JSON response is written and `Open` returns a wrapper carrying `ErrSSENotStreamable`. Report later failures as an `event: error` event.
+- Headers: `Content-Type: text/event-stream; charset=utf-8`, `Cache-Control: no-cache`, `X-Accel-Buffering: no` (`WithoutAccelBuffering()` to omit), and the wrapper's metadata headers. `Content-Length` is never set. `Connection: keep-alive` is opt-in (`WithKeepAliveHeader()`) because it is forbidden in HTTP/2.
+- Pass `r.Context()` to `SSEStream`: when the client disconnects it is cancelled and the stream stops. A write or flush error also stops it. The loop runs in your goroutine and starts none; make the producer watch `ctx` too so it never blocks on a send.
+- Flushing uses `http.ResponseController`, so it works through wrappers that implement `Unwrap`. A writer that cannot flush makes `Open` return `ErrSSEFlushUnsupported` before anything is written.
+- `Open` lifts `http.Server.WriteTimeout` for the stream; use `WithWriteTimeout(d)` for a deadline per event instead.
+
+**Practical pitfalls**
+
+- Proxies and middleware that buffer or compress (gzip) delay or batch events; exclude `text/event-stream` from compression. nginx needs `proxy_buffering off` (or the `X-Accel-Buffering: no` header sent by default).
+- Idle connections may be closed by proxies; send a comment event (`NewSSEEvent().WithComment("keep-alive")`) periodically.
+- Browser `EventSource` supports `GET` only, no custom request headers, and requires status 200 and `text/event-stream`; over HTTP/1.1 browsers limit connections per host (about 6). Use `fetch` streaming if you need `POST` or an `Authorization` header.
+- A single stream is not meant to be written to from several goroutines at once; `Send` is mutex-protected, but event order is then yours to manage.
+
+Runnable sample: [`examples/33_sse_stream`](examples/33_sse_stream).
 
 </details>
 

@@ -165,7 +165,7 @@ const (
 const (
 	// defaultTimeFormat is the default timestamp layout for both
 	// TextFormatter and JSONFormatter. It is equivalent to time.RFC3339.
-	defaultTimeFormat = "2006-01-02 15:04:05.999999" // "2006-01-02T15:04:05Z07:00"
+	defaultTimeFormat = "2006-01-02 15:04:05.000000" // "2006-01-02T15:04:05Z07:00"
 
 	// archiveDateFormat is the date-based sub-directory layout used when
 	// creating the archived log folder (e.g. "2006-01-02").
