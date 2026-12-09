@@ -2101,3 +2101,13 @@ var ReasonCodes = map[ReasonCode]reason{
 // treated as absent: [wrapper.IsTotalPresent] reports false and the "total"
 // field is omitted from the serialized output.
 const totalUnset = -1
+
+// Lifecycle states of a pooled wrapper, kept in poolInfo.state. A wrapper made by [New] has no
+// poolInfo and is never recycled.
+const (
+	// poolStateInUse is set by [Acquire]: the wrapper belongs to the caller.
+	poolStateInUse uint32 = iota + 1
+
+	// poolStateReleased is set by [wrapper.Release]: the wrapper is back in the pool (or about to be).
+	poolStateReleased
+)
