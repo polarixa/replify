@@ -26,3 +26,53 @@ func (w *wrapper) reset() {
 	}
 	*w = wrapper{pool: p}
 }
+
+// Acquire returns a wrapper from an internal pool, ready to use and equal to what [New] returns:
+// the "Processing" header, an unset total, and default meta with a fresh request ID and time.
+// Use it on a hot path (for example an HTTP handler) to allocate less than [New] does.
+//
+// Return it with [wrapper.Release] when the response has been written, or let the Write method do
+// it with [wrapper.AutoRelease]. A wrapper that is never released is simply collected by the GC,
+// like any other, so forgetting to release is safe, only slower.
+//
+// A wrapper is not safe for concurrent use, and Acquire may be called from many goroutines.
+//
+// Example:
+//
+//	w := replify.Acquire()
+//	defer w.Release()
+//	w.OK().WithBody(user).WithMessage("Success").Write(rw)
+func Acquire() *wrapper {
+	w := wrapperPool.Get().(*wrapper)
+	m := &w.pool.meta
+	m.customFields = map[string]any{} // New gives meta an empty, non-nil map; keep that behavior
+	w.meta = applyDefaultMeta(m)
+	w.header = Processing
+	w.total = totalUnset
+	w.pool.state.Store(poolStateInUse)
+	return w
+}
+
+// Release resets the wrapper and returns it to the pool, so a later [Acquire] can reuse it.
+//
+// It is safe to call on a nil wrapper, on a wrapper created by [New] or [Clone] (nothing happens,
+// those are never recycled), and a second time on the same wrapper (nothing happens). It never
+// panics.
+//
+// After Release the wrapper must not be used: not by the caller and not by any goroutine, and that
+// includes everything that points into it, such as the values of Meta, Debugging and Respond, an
+// [SSEWriter] made by SSE, and an [R] made by Reply. Do not release a wrapper while another
+// goroutine still uses it. Using a wrapper after it was released is a bug that is not detected,
+// and the wrapper may by then belong to another request.
+func (w *wrapper) Release() {
+	if w == nil || w.pool == nil {
+		return
+	}
+	// Only the caller that flips in-use to released recycles the wrapper; a second call finds it
+	// released and does nothing, so one wrapper can never be in the pool twice.
+	if !w.pool.state.CompareAndSwap(poolStateInUse, poolStateReleased) {
+		return
+	}
+	w.reset()
+	wrapperPool.Put(w)
+}
