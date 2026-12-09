@@ -18,6 +18,7 @@
   - [Parsing JSON back into a wrapper](#usage-parse)
   - [`fj`: JSON path extraction and transformers](#usage-fj)
   - [Server-Sent Events (SSE) streaming](#usage-sse)
+  - [Performance and object pooling](#usage-pooling)
   - [WorkerGroup / Pool: concurrent execution](#usage-workergroup)
 - [API / Configuration Reference](#api-reference)
 - [Best Practices](#best-practices)
@@ -1566,6 +1567,54 @@ The envelope is a snapshot taken when the stream opens.
 - A single stream is not meant to be written to from several goroutines at once; `Send` is mutex-protected, but event order is then yours to manage.
 
 Runnable sample: [`examples/33_sse_stream`](examples/33_sse_stream).
+
+</details>
+
+<a id="usage-pooling"></a>
+
+<details>
+<summary><strong>Performance and object pooling: <code>Acquire</code>, <code>Release</code>, <code>AutoRelease</code></strong></summary>
+
+`replify.New()` allocates a new wrapper, its meta and a request ID on every call. In a service that handles tens of thousands of requests per second that is steady garbage. `Acquire` takes a wrapper from an internal `sync.Pool` instead, already equal to what `New()` returns (the `Processing` header, an unset total, default meta with a fresh request ID and time), and `Release` resets it and gives it back. `New()` is unchanged and not pooled; use `Acquire` only where it matters.
+
+```go
+func handler(rw http.ResponseWriter, r *http.Request) {
+    w := replify.Acquire()
+    defer w.Release() // return it after the response is written
+
+    w.OK().WithBody(user).WithMessage("Success").Write(rw)
+}
+
+// or release automatically when Write returns (also when it fails or the ResponseWriter panics):
+replify.Acquire().OK().WithBody(user).AutoRelease().Write(rw)
+```
+
+`AutoRelease` is honored by `Write`, `WriteJSON`, `WriteFile`, `ServeFile`, `WriteBinary` and the `WriteJSONSignature*` methods. Because the wrapper has been released by then, `Write` returns a small different result that carries the outcome only (status code, header, message and error): check `res.IsError()` on it, and do not use the wrapper you called `Write` on.
+
+**Rules of use**
+
+- Do not use a wrapper after `Release`, or after `Write` when `AutoRelease` was set. It may already belong to another request. This is not detected.
+- Do not call `Release` twice and do not share a released wrapper between goroutines. A second `Release` is ignored, but a wrapper is never safe for concurrent use.
+- Do not keep references that point into the wrapper after release. `Meta()` points into storage that is zeroed and reused. `Debugging()`, `Respond()`, `Header()`, `Pagination()`, `Cursor()`, `Links()`, `Signature()`, `Reason()` and `Issue()` return objects that `Release` only stops referencing; they are never cleared or reused, but copy what you need anyway. `Reply()`, `ReplyPtr()` and `SSE()` keep the wrapper itself.
+- Do not release a wrapper that a background goroutine still uses. For `SSE()`, release only after the stream has ended; `AutoRelease` does not cover SSE.
+- `Release` on a wrapper made by `New()` or `Clone()`, and on `nil`, does nothing.
+- A wrapper you forget to release is simply collected by the GC.
+
+**What it saves** (Go 1.24.0, darwin/arm64, Apple M2, 8 threads; median of `-count=10`, `go test -bench BenchmarkWrapper -benchmem`, sequential unless noted; `benchstat` was not available, so the medians were computed directly)
+
+| Level                                             | `New`                         | `Acquire` + `Release`        |
+| ------------------------------------------------- | ----------------------------- | ---------------------------- |
+| (a) construct only                                | 175 ns, 456 B, 4 allocs       | 137 ns, 72 B, 2 allocs       |
+| (a) construct only, parallel                      | 118 ns                        | 74 ns                        |
+| (b) `OK().WithBody().WithMessage()`               | 179 ns, 456 B, 4 allocs       | 143 ns, 72 B, 2 allocs       |
+| (b) same plus debug, custom meta, pagination      | 359 ns, 1176 B, 9 allocs      | 312 ns, 792 B, 7 allocs      |
+| (c) full path with `Write` to a discarding writer | 7639 ns, 6928 B, 193 allocs   | 7541 ns, 6546 B, 191 allocs  |
+| (c) with `AutoRelease`                            |                               | 7531 ns, 6835 B, 192 allocs  |
+| (c) rich body                                     | 10775 ns, 10251 B, 275 allocs | 10715 ns, 9871 B, 273 allocs |
+
+It does not reach zero allocations. Two remain in `Acquire`: the request ID, which must be fresh, and the empty custom-fields map, which is kept non-nil so that `Meta().CustomFields()` behaves as it does after `New()`. On the full path the pool saves about 2 allocations and 380 B out of about 193 and 6.9 KB, because JSON encoding, not the wrapper, dominates; the latency difference there is within noise. The gain is in the wrapper itself (84% fewer bytes and half the allocations per request), which is what adds up as GC pressure at high request rates. If your handlers run at modest rates, `New()` is just as good.
+
+An idle pooled wrapper keeps a small fixed amount of memory, because `Release` drops the body, the error, the request, every map and every nested object instead of keeping their capacity; one huge response never pins memory. A `sync.Pool` has no size limit and the GC empties it, so there is no limit to configure.
 
 </details>
 
