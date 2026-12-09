@@ -285,6 +285,11 @@ const (
 	// 	Example: "9f2c5a1e7b3d4c6a8e0f1b2c3d4e5f60"
 	HeaderXSignatureNonce HeaderType = "X-Signature-Nonce"
 
+	// X-Accel-Buffering tells nginx whether to buffer the response; "no" disables buffering,
+	// which Server-Sent Events streams need so that events reach the client immediately.
+	// 	Example: "no"
+	HeaderXAccelBuffering HeaderType = "X-Accel-Buffering"
+
 	// X-API-Version specifies the version of the API being requested or used.
 	// 	Example: "v1"
 	HeaderXAPIVersion HeaderType = "X-API-Version"
@@ -323,6 +328,10 @@ const (
 	// ApplicationOctetStream specifies that the content is binary data (not interpreted by the browser).
 	//  Example: "application/octet-stream"
 	MediaTypeApplicationOctetStream MediaType = "application/octet-stream"
+
+	// TextEventStream specifies that the content is a Server-Sent Events stream.
+	//  Example: "text/event-stream; charset=utf-8"
+	MediaTypeTextEventStream MediaType = "text/event-stream; charset=utf-8"
 
 	// TextPlain specifies that the content is plain text.
 	//  Example: "text/plain"
@@ -954,6 +963,27 @@ const (
 	// Flate compression algorithm
 	CompressFlate CompressionType = "flate"
 )
+
+// SSEEnvelope defines how the replify envelope is carried in a Server-Sent Events stream.
+// It selects between sending the envelope once, never, or with every event.
+const (
+	// SSEEnvelopeInitial (the default) sends the envelope once, as the first event of the
+	// stream (event name [SSEEnvelopeEvent], the "data" field left out), and then raw payloads.
+	// It keeps per-token overhead at zero while still delivering header, meta and debug.
+	SSEEnvelopeInitial SSEEnvelope = iota
+
+	// SSEEnvelopeNone sends raw payloads only; the envelope is not part of the stream (the
+	// metadata headers are still sent as HTTP headers).
+	SSEEnvelopeNone
+
+	// SSEEnvelopeEach wraps every event's payload in the full envelope, with the payload as the
+	// envelope's "data". It costs one envelope serialization per event; prefer
+	// [SSEEnvelopeInitial] for token streaming. Events without data (comments, pings) are not wrapped.
+	SSEEnvelopeEach
+)
+
+// SSEEnvelopeEvent is the event name of the initial envelope event of [SSEEnvelopeInitial].
+const SSEEnvelopeEvent = "sse:initial:envelope"
 
 // Common constants used across the package.
 const (

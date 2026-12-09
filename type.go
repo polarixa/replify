@@ -432,6 +432,49 @@ type SignatureConfig struct {
 	nonceStore              NonceStore         // Seen-nonce store used when replayProtection is enabled; shared by reference, excluded from Equal
 }
 
+// SSEEnvelope selects how the replify envelope (status, message, header, meta, debug, ...) is
+// carried in an SSE stream.
+type SSEEnvelope int
+
+// SSEEvent is a single Server-Sent Events message, as defined by the WHATWG HTML Living
+// Standard ("Server-sent events"). It supports the standard fields id, event, data, retry and
+// comment, and is built with chainable setters:
+//
+//	ev := replify.NewSSEEvent().WithEvent("token").WithID("42").WithData(map[string]string{"content": "Hello"})
+//
+// An SSEEvent is not safe for concurrent mutation.
+type SSEEvent struct {
+	id       string
+	event    string
+	data     any
+	retry    int
+	comment  string
+	hasID    bool
+	hasEvent bool
+	hasComm  bool
+	ascii    bool // opt-in: transliterate text fields to ASCII on Encode
+}
+
+// SSEWriter streams [SSEEvent] values to an [http.ResponseWriter]. It is created by
+// [wrapper.SSE], opened with [SSEWriter.Open], and fed with [SSEWriter.Send] or
+// [SSEWriter.Stream]. Each event is written with a single Write call and flushed immediately.
+//
+// A SSEWriter serializes its own writes with a mutex, so Send may be called from several
+// goroutines, but the order of events is then up to the caller. Configure it before Open.
+type SSEWriter struct {
+	w *wrapper
+
+	mu           sync.Mutex
+	rw           http.ResponseWriter
+	rc           *http.ResponseController
+	opened       bool
+	keepAlive    bool           // also set "Connection: keep-alive" (HTTP/1.x only)
+	noAccel      bool           // do NOT set "X-Accel-Buffering: no"
+	writeTimeout time.Duration  // per-event write deadline; 0 clears the server's deadline on Open
+	envelope     SSEEnvelope    // how the replify envelope is carried
+	base         map[string]any // envelope snapshot taken on Open (SSEEnvelopeEach)
+}
+
 // ///////////////////////////
 // Section unexported types
 // ///////////////////////////
