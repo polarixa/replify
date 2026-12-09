@@ -2,6 +2,13 @@ package replify
 
 import "sync"
 
+// Retained memory. A [sync.Pool] has no size limit and the GC empties it (an idle wrapper survives
+// at most two collections), so the pool cannot grow without bound while the program is busy and
+// shrinks when it is not. What each idle wrapper retains is small and fixed, because reset drops
+// the body, the error, the request, every map and every nested object instead of keeping their
+// capacity. One huge response therefore never pins memory after its wrapper is released, and no
+// size threshold or limit setting is needed.
+
 // wrapperPool holds idle wrappers. Every item in it has been through reset, so it carries no data
 // of a previous request. The GC may empty it at any time; that only costs a new allocation.
 var wrapperPool = sync.Pool{
