@@ -259,6 +259,8 @@ func (e *SSEEvent) encodeWith(payload string, hasData bool) ([]byte, error) {
 //	    return
 //	}
 //	_ = s.Send(replify.NewSSEEvent().WithEvent("token").WithData("Hello"))
+//
+// Pooling: the returned [SSEWriter] keeps this wrapper for the whole stream, so call [wrapper.Release] only after the stream has ended; [wrapper.AutoRelease] does not cover SSE.
 func (w *wrapper) SSE() *SSEWriter {
 	if !w.Available() {
 		return nil
