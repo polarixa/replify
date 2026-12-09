@@ -76,3 +76,50 @@ func (w *wrapper) Release() {
 	w.reset()
 	wrapperPool.Put(w)
 }
+
+// AutoRelease marks the wrapper to be released by the next Write method that finishes the
+// response: Write, WriteJSON, WriteFile, ServeFile, WriteBinary and the WriteJSONSignature
+// methods. The release runs when that method returns, also when it fails and also when the
+// [http.ResponseWriter] panics.
+//
+// Because the wrapper is released, the Write method then returns a different, small *wrapper
+// that carries the outcome only: the status code, header, message and error. Check
+// IsError or Cause on that result, and do not use the wrapper you called Write on any more. A
+// stream started with SSE is not covered; release that wrapper yourself when the stream ends.
+//
+// On a wrapper created by [New] it does nothing and Write returns the wrapper as usual.
+//
+// Example:
+//
+//	replify.Acquire().OK().WithBody(user).AutoRelease().Write(rw)
+func (w *wrapper) AutoRelease() *wrapper {
+	if w != nil && w.pool != nil {
+		w.autoRelease = true
+	}
+	return w
+}
+
+// takeAutoRelease reports whether the caller must release the wrapper when it is done, and clears
+// the mark, so that a Write method that calls another one (Write calls WriteJSON) releases once,
+// at the outermost call.
+func (w *wrapper) takeAutoRelease() bool {
+	if w == nil || !w.autoRelease {
+		return false
+	}
+	w.autoRelease = false
+	return true
+}
+
+// releaseAfterWrite builds the detached outcome of a Write method and releases the wrapper. It
+// copies the values out first, because after Release the wrapper belongs to the pool.
+func (w *wrapper) releaseAfterWrite() *wrapper {
+	out := &wrapper{
+		statusCode: w.statusCode,
+		total:      totalUnset,
+		message:    w.message,
+		header:     w.header,
+		errors:     w.errors,
+	}
+	w.Release()
+	return out
+}
