@@ -34,7 +34,10 @@ import (
 //
 // Returns:
 //   - A pointer to the modified [wrapper] instance (enabling method chaining).
-func (r *wrapper) WriteFile(w http.ResponseWriter) *wrapper {
+func (r *wrapper) WriteFile(w http.ResponseWriter) (out *wrapper) {
+	if r.takeAutoRelease() { // see AutoRelease: release once, after the outermost Write method returns
+		defer func() { out = r.releaseAfterWrite() }()
+	}
 	if !r.Available() {
 		return r
 	}
@@ -169,7 +172,10 @@ func (r *wrapper) WriteFile(w http.ResponseWriter) *wrapper {
 //
 // Returns:
 //   - A pointer to the modified [wrapper] instance (enabling method chaining).
-func (r *wrapper) ServeFile(w http.ResponseWriter, req *http.Request) *wrapper {
+func (r *wrapper) ServeFile(w http.ResponseWriter, req *http.Request) (out *wrapper) {
+	if r.takeAutoRelease() { // see AutoRelease: release once, after the outermost Write method returns
+		defer func() { out = r.releaseAfterWrite() }()
+	}
 	if !r.Available() {
 		return r
 	}
@@ -268,7 +274,10 @@ func (r *wrapper) ServeFile(w http.ResponseWriter, req *http.Request) *wrapper {
 //
 // Returns:
 //   - A pointer to the modified [wrapper] instance (enabling method chaining).
-func (r *wrapper) WriteBinary(w http.ResponseWriter) *wrapper {
+func (r *wrapper) WriteBinary(w http.ResponseWriter) (out *wrapper) {
+	if r.takeAutoRelease() { // see AutoRelease: release once, after the outermost Write method returns
+		defer func() { out = r.releaseAfterWrite() }()
+	}
 	if !r.Available() {
 		return r
 	}
@@ -365,7 +374,10 @@ func (r *wrapper) WriteBinary(w http.ResponseWriter) *wrapper {
 //
 // Returns:
 //   - A pointer to the modified [wrapper] instance, allowing for method chaining.
-func (r *wrapper) WriteJSON(w http.ResponseWriter, ignoringJSONfields ...string) *wrapper {
+func (r *wrapper) WriteJSON(w http.ResponseWriter, ignoringJSONfields ...string) (out *wrapper) {
+	if r.takeAutoRelease() { // see AutoRelease: release once, after the outermost Write method returns
+		defer func() { out = r.releaseAfterWrite() }()
+	}
 	if !r.Available() {
 		return r
 	}
@@ -413,7 +425,10 @@ func (r *wrapper) WriteJSON(w http.ResponseWriter, ignoringJSONfields ...string)
 //
 // Returns:
 //   - A pointer to the modified [wrapper] instance (enabling method chaining).
-func (r *wrapper) Write(w http.ResponseWriter, ignoringJSONfields ...string) *wrapper {
+func (r *wrapper) Write(w http.ResponseWriter, ignoringJSONfields ...string) (out *wrapper) {
+	if r.takeAutoRelease() { // see AutoRelease: release once, after the outermost Write method returns
+		defer func() { out = r.releaseAfterWrite() }()
+	}
 	if !r.Available() {
 		return r
 	}
@@ -459,7 +474,10 @@ func (r *wrapper) Write(w http.ResponseWriter, ignoringJSONfields ...string) *wr
 //	    WithIgnoringSignatureFields("signature").
 //	    WithIgnoringResponseFields("debug")
 //	w.WriteJSONSignature(rw, config)
-func (r *wrapper) WriteJSONSignature(w http.ResponseWriter, config *SignatureConfig) *wrapper {
+func (r *wrapper) WriteJSONSignature(w http.ResponseWriter, config *SignatureConfig) (out *wrapper) {
+	if r.takeAutoRelease() { // see AutoRelease: release once, after the outermost Write method returns
+		defer func() { out = r.releaseAfterWrite() }()
+	}
 	if !r.Available() {
 		return r
 	}
@@ -487,7 +505,10 @@ func (r *wrapper) WriteJSONSignature(w http.ResponseWriter, config *SignatureCon
 //
 // Returns:
 //   - A pointer to the modified [wrapper] instance (enabling method chaining).
-func (r *wrapper) WriteJSONSignatureHeader(w http.ResponseWriter, config *SignatureConfig) *wrapper {
+func (r *wrapper) WriteJSONSignatureHeader(w http.ResponseWriter, config *SignatureConfig) (out *wrapper) {
+	if r.takeAutoRelease() { // see AutoRelease: release once, after the outermost Write method returns
+		defer func() { out = r.releaseAfterWrite() }()
+	}
 	if !r.Available() {
 		return r
 	}
@@ -515,7 +536,10 @@ func (r *wrapper) WriteJSONSignatureHeader(w http.ResponseWriter, config *Signat
 //
 // Returns:
 //   - A pointer to the modified [wrapper] instance (enabling method chaining).
-func (r *wrapper) WriteJSONSignatureFromRequest(w http.ResponseWriter, request *http.Request, config *SignatureConfig) *wrapper {
+func (r *wrapper) WriteJSONSignatureFromRequest(w http.ResponseWriter, request *http.Request, config *SignatureConfig) (out *wrapper) {
+	if r.takeAutoRelease() { // see AutoRelease: release once, after the outermost Write method returns
+		defer func() { out = r.releaseAfterWrite() }()
+	}
 	if !r.Available() {
 		return r
 	}

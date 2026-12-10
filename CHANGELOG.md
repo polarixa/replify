@@ -26,6 +26,15 @@ reorganises files internally is not marked as breaking.
 
 ### Added
 
+- Added object pooling for the response wrapper: `Acquire` takes a wrapper from an internal `sync.Pool` (equal to what `New`
+  returns), `Release` resets it and returns it, and `AutoRelease` makes the next Write method (`Write`, `WriteJSON`,
+  `WriteFile`, `ServeFile`, `WriteBinary`, `WriteJSONSignature*`) release it when it returns, also on failure or panic; the
+  method then returns a small detached result with the status, header, message and error. A second `Release`, a `Release` on
+  a wrapper made by `New` or `Clone`, and a `nil` receiver do nothing. `Release` drops the body, error, request, maps and
+  nested objects, so nothing leaks into the next request. Per request, `Acquire` makes 2 allocations and 72 B against 4 and
+  456 B for `New`; the full `Write` path saves about 2 allocations, because JSON encoding dominates. `New` is unchanged. The
+  change is additive and uses only the standard library; `defaultMetaValues` now shares its defaults with `Acquire` through
+  `applyDefaultMeta`, without changing its result.
 - Added Server-Sent Events support: `SSEEvent` (`id`, `event`, `data`, `retry`, `comment`, with a WHATWG-compliant
   `Encode`), `wrapper.SSE`, `SSEWriter` (`Open`, `Send`, `Stream`, `WithEnvelope`, `WithKeepAliveHeader`,
   `WithoutAccelBuffering`, `WithWriteTimeout`), `wrapper.WriteSSE`, and the generic `SSEStream`. Events are flushed

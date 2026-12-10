@@ -5,6 +5,7 @@ import (
 	"io"
 	"net/http"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/polarixa/replify/pkg/sysx"
@@ -569,6 +570,10 @@ type reason struct {
 }
 
 // wrapper is the main structure for wrapping API responses, including metadata, data, and debugging information.
+//
+// MAINTAINERS: when you add a field to wrapper, add it to (*wrapper).reset in pool.go as well (a
+// field that is not reset leaks between pooled requests). TestWrapperResetCoversEveryField fails
+// until you do.
 type wrapper struct {
 	mu sync.RWMutex // Mutex for synchronizing access to the wrapper's fields.
 
@@ -596,6 +601,19 @@ type wrapper struct {
 	links      *links         // HATEOAS links associated with the response.
 	request    *http.Request  // Stored HTTP request associated with the response, used for resolving relative URLs.
 	bodyBase64 bool           // Indicates whether the body is Base64-encoded.
+
+	// Pool bookkeeping, see pool.go. These two fields are not response state: reset keeps pool and
+	// clears autoRelease. Clone and New leave them zero, so those wrappers are never recycled.
+	pool        *poolInfo // Guard word and reusable meta of a pooled wrapper; nil for a wrapper made by New.
+	autoRelease bool      // When true, the next Write method releases the wrapper to the pool.
+}
+
+// poolInfo is owned by one pooled wrapper for its whole life. It lives behind a pointer so that
+// resetting the wrapper (a whole-struct overwrite) never touches the guard word that Release
+// flips atomically.
+type poolInfo struct {
+	state atomic.Uint32 // poolStateInUse after Acquire, poolStateReleased after Release.
+	meta  meta          // Reusable storage for the wrapper's meta, so Acquire does not allocate one.
 }
 
 // sequenceParticipant represents a participant in a sequence diagram, typically used for visualizing interactions between different components or services in a system.
