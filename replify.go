@@ -412,6 +412,8 @@ func (w *wrapper) Stream() <-chan []byte {
 // Returns:
 //   - A `map[string]interface{}` containing the debugging information.
 //   - An empty map if the [wrapper] instance is not available.
+//
+// Pooling: [wrapper.Release] only drops the wrapper's reference to the returned map; the map itself is never cleared or reused.
 func (w *wrapper) Debugging() map[string]any {
 	if !w.Available() {
 		return nil
@@ -1186,6 +1188,8 @@ func (w *wrapper) Link(rel string) *link {
 // Returns:
 //   - A pointer to the [pagination] instance if available.
 //   - `nil` if the [pagination] field is not set.
+//
+// Pooling: [wrapper.Release] only drops the wrapper's reference to the returned value; the value itself is never modified or reused.
 func (w *wrapper) Pagination() *pagination {
 	return w.pagination
 }
@@ -1199,6 +1203,8 @@ func (w *wrapper) Pagination() *pagination {
 // Returns:
 //   - A pointer to the [cursor] instance if available.
 //   - `nil` if the [cursor] field is not set.
+//
+// Pooling: [wrapper.Release] only drops the wrapper's reference to the returned value; the value itself is never modified or reused.
 func (w *wrapper) Cursor() *cursor {
 	return w.cursor
 }
@@ -1211,6 +1217,8 @@ func (w *wrapper) Cursor() *cursor {
 // Returns:
 //   - A pointer to the [meta] instance associated with the [wrapper].
 //   - `nil` if no [meta] information is available.
+//
+// Pooling: for a wrapper from [Acquire] the returned meta lives in storage that [wrapper.Release] zeroes and a later [Acquire] reuses, so do not use it after [wrapper.Release].
 func (w *wrapper) Meta() *meta {
 	return w.meta
 }
@@ -1225,6 +1233,8 @@ func (w *wrapper) Meta() *meta {
 // Returns:
 //   - A pointer to the [header] instance associated with the [wrapper].
 //   - `nil` if the [header] is not set or the [wrapper] is uninitialized.
+//
+// Pooling: [wrapper.Release] only drops the wrapper's reference to the returned header; it is often a shared package-level value such as [OK], so do not modify it.
 func (w *wrapper) Header() *header {
 	return w.header
 }
@@ -1238,6 +1248,8 @@ func (w *wrapper) Header() *header {
 // Returns:
 //   - A pointer to the [links] instance if available.
 //   - `nil` if the [links] field is not set or the [wrapper] is not available.
+//
+// Pooling: [wrapper.Release] only drops the wrapper's reference to the returned value; the value itself is never modified or reused.
 func (w *wrapper) Links() *links {
 	if !w.Available() {
 		return nil
@@ -1254,6 +1266,8 @@ func (w *wrapper) Links() *links {
 // Returns:
 //   - A pointer to the [signature] instance associated with the [wrapper].
 //   - `nil` if the [signature] is not set or the [wrapper] is uninitialized.
+//
+// Pooling: [wrapper.Release] only drops the wrapper's reference to the returned value; the value itself is never modified or reused.
 func (w *wrapper) Signature() *signature {
 	return w.signature
 }
@@ -1268,6 +1282,8 @@ func (w *wrapper) Signature() *signature {
 // Returns:
 //   - A pointer to the [reason] instance associated with the [wrapper].
 //   - `nil` if the [reason] is not set or the [wrapper] is uninitialized.
+//
+// Pooling: [wrapper.Release] only drops the wrapper's reference to the returned value; the value itself is never modified or reused.
 func (w *wrapper) Reason() *reason {
 	return w.reason
 }
@@ -3516,6 +3532,8 @@ func (w *wrapper) AsStreaming(reader io.Reader) *StreamingWrapper {
 //
 // Returns:
 //   - A `map[string]interface{}` containing the structured response data.
+//
+// Pooling: [wrapper.Release] only drops the wrapper's reference to the returned (cached) map; the map itself is never cleared or reused.
 func (w *wrapper) Respond() map[string]any {
 	if !w.Available() {
 		return nil
@@ -3560,6 +3578,8 @@ func (w *wrapper) Respond() map[string]any {
 //
 // Returns:
 //   - A [map[string]interface{}] containing the structured response data with the specified fields removed.
+//
+// Pooling: it is built from [wrapper.Respond]; see the note there.
 func (w *wrapper) RespondIgnoring(level1fields ...string) map[string]any {
 	if len(level1fields) == 0 {
 		return w.Respond()
@@ -3587,6 +3607,8 @@ func (w *wrapper) RespondIgnoring(level1fields ...string) map[string]any {
 //
 //	var response replify.R = replify.New().Reply()
 //	fmt.Println(response.JSON())  // Prints the wrapped response details, including data, headers, and metadata.
+//
+// Pooling: the returned [R] points at this wrapper, so it must not be used after [wrapper.Release].
 func (w *wrapper) Reply() R {
 	w.autoAdjust()
 	return R{wrapper: w}
@@ -3605,6 +3627,8 @@ func (w *wrapper) Reply() R {
 //
 //	var responsePtr *replify.R = replify.New().ReplyPtr()
 //	fmt.Println(responsePtr.JSON())  // Prints the wrapped response details, including data, headers, and metadata.
+//
+// Pooling: the returned [R] points at this wrapper, so it must not be used after [wrapper.Release].
 func (w *wrapper) ReplyPtr() *R {
 	w.autoAdjust()
 	return &R{wrapper: w}
@@ -3864,6 +3888,8 @@ func (r *wrapper) Binary(data any) *wrapper {
 // Issue returns the API-facing [issue] for this [wrapper]'s current error, or
 // nil when no error is present. Use this — never the internal `errors`
 // field — when surfacing failure details to API consumers.
+//
+// Pooling: [wrapper.Release] only drops the wrapper's reference to the returned value; the value itself is never modified or reused.
 func (w *wrapper) Issue() *issue {
 	if !w.Available() || !w.IsError() {
 		return nil

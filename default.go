@@ -182,7 +182,13 @@ func NewStreaming(reader io.Reader, config *StreamConfig) *StreamingWrapper {
 // Returns:
 //   - A pointer to a newly created [meta] instance with the default values.
 func defaultMetaValues() *meta {
-	return Meta().
+	return applyDefaultMeta(Meta())
+}
+
+// applyDefaultMeta sets the default values on m in place and returns it. It is the single source of
+// the defaults, shared by [New] (through defaultMetaValues) and by [Acquire].
+func applyDefaultMeta(m *meta) *meta {
+	return m.
 		WithLocale("en_US"). // vi_VN, en_US
 		WithApiVersion("v0.0.1").
 		WithRequestedTime(time.Now()).
