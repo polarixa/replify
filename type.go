@@ -606,6 +606,10 @@ type wrapper struct {
 	// clears autoRelease. Clone and New leave them zero, so those wrappers are never recycled.
 	pool        *poolInfo // Guard word and reusable meta of a pooled wrapper; nil for a wrapper made by New.
 	autoRelease bool      // When true, the next Write method releases the wrapper to the pool.
+
+	// Scrubbing, see scrub.go. The scrubber only changes what is serialized; the stored data is never modified.
+	scrubber *Scrubber // Redacts sensitive values at serialization time; nil means no scrubbing.
+	noScrub  bool      // True after WithScrubber(nil) or WithoutScrubbing: ignore the default scrubber too.
 }
 
 // poolInfo is owned by one pooled wrapper for its whole life. It lives behind a pointer so that

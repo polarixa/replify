@@ -27,7 +27,7 @@ func (w *wrapper) SummaryDoc() *strchain.StringWeaver {
 
 	sw.Pipe().Space().Append("Message").Space().Pipe().Space().
 		Underscore().
-		Append(strutil.DefaultIfEmpty(escapeMarkdownPipe(w.Message()), "<empty>")).
+		Append(strutil.DefaultIfEmpty(escapeMarkdownPipe(w.scrubbedMessage()), "<empty>")).
 		Underscore().Space().Pipe().NewLine()
 
 	if w.IsStatusCodePresent() {
@@ -56,7 +56,7 @@ func (w *wrapper) DebugDoc() *strchain.StringWeaver {
 	sw.Pipe().Space().Append("Key").Space().Pipe().Space().Append("Value").Space().Pipe().NewLine()
 	sw.Pipe().Dashes(3).Pipe().Dashes(3).Pipe().NewLine()
 
-	for k, v := range w.Debugging() {
+	for k, v := range w.scrubbedDebug() {
 		if k == "error_stack_trace" { // Skip the error stack trace in the debug document
 			continue
 		}
@@ -89,7 +89,7 @@ func (w *wrapper) ErrorStackTraceDoc() *strchain.StringWeaver {
 	}
 	if w.IsDebuggingPresent() {
 		sw.Append("🧩").Space().Append("Stack").NewLine()
-		if trace, ok := w.Debugging()["error_stack_trace"]; ok {
+		if trace, ok := w.scrubbedDebug()["error_stack_trace"]; ok {
 			codeblock := strchain.New()
 			lines, _ := conv.StringSlice(trace)
 
@@ -131,7 +131,7 @@ func (w *wrapper) ErrorFlowDoc() *strchain.StringWeaver {
 	defer w.ReleaseInjectStackTrace()
 
 	// Check if the "error_stack_trace" key is present in the debugging information
-	traceVal, ok := w.Debugging()["error_stack_trace"]
+	traceVal, ok := w.scrubbedDebug()["error_stack_trace"]
 	if !ok {
 		return sw
 	}
@@ -337,7 +337,7 @@ func (w *wrapper) CustomFieldDoc() *strchain.StringWeaver {
 	sw.Pipe().Space().Append("Field").Space().Pipe().Space().Append("Value").Space().Pipe().NewLine()
 	sw.Pipe().Dashes(3).Pipe().Dashes(3).Pipe().NewLine()
 
-	for k, v := range w.Meta().CustomFields() {
+	for k, v := range w.scrubbedCustomFields() {
 		sw.Pipe().Space().Append(escapeMarkdownPipe(k)).Space().Pipe().Space().Append(escapeMarkdownPipe(conv.StringOrEmpty(v))).Space().Pipe().NewLine()
 	}
 	return sw
@@ -491,7 +491,7 @@ func (w *wrapper) ResolveESTOrderedDoc() *strchain.StringWeaver {
 	w.InjectStackTrace()
 	defer w.ReleaseInjectStackTrace()
 
-	traceVal, ok := w.Debugging()["error_stack_trace"]
+	traceVal, ok := w.scrubbedDebug()["error_stack_trace"]
 	if !ok {
 		return sw
 	}

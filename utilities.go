@@ -12,8 +12,10 @@ import (
 	"mime"
 	"net/http"
 	"net/url"
+	"reflect"
 	"runtime"
 	"sort"
+	"strconv"
 	"strings"
 	"time"
 
@@ -1527,4 +1529,59 @@ func sseCanFlush(rw http.ResponseWriter) bool {
 		}
 	}
 	return false
+}
+
+// isMarshaler reports whether encoding/json would call a method of t to encode a value of t.
+func isMarshaler(t reflect.Type) bool {
+	return t.Implements(jsonMarshalerType) || t.Implements(textMarshalerType)
+}
+
+// scrubKeyString renders a map key the way encoding/json would write it.
+func scrubKeyString(k reflect.Value) string {
+	switch k.Kind() {
+	case reflect.String:
+		return k.String()
+	case reflect.Int, reflect.Int8, reflect.Int16, reflect.Int32, reflect.Int64:
+		return strconv.FormatInt(k.Int(), 10)
+	case reflect.Uint, reflect.Uint8, reflect.Uint16, reflect.Uint32, reflect.Uint64, reflect.Uintptr:
+		return strconv.FormatUint(k.Uint(), 10)
+	}
+	return fmt.Sprint(k.Interface())
+}
+
+// marshalRecovered is json.Marshal that turns a panic in a user's marshaler into an error. The
+// panic value is dropped on purpose: it may contain the data being scrubbed.
+func marshalRecovered(v any) (b []byte, err error) {
+	defer func() {
+		if recover() != nil {
+			b, err = nil, fmt.Errorf("replify: value could not be marshaled for scrubbing")
+		}
+	}()
+	return json.Marshal(v)
+}
+
+// normalizeScrubKey lowercases k and drops the separators "_", "-" and space, so that api_key,
+// api-key, apiKey and API KEY compare equal.
+func normalizeScrubKey(k string) string {
+	clean := true
+	for i := 0; i < len(k); i++ {
+		c := k[i]
+		if c == '_' || c == '-' || c == ' ' || (c >= 'A' && c <= 'Z') || c >= 0x80 {
+			clean = false
+			break
+		}
+	}
+	if clean {
+		return k
+	}
+	var b strings.Builder
+	b.Grow(len(k))
+	for _, r := range k {
+		switch r {
+		case '_', '-', ' ':
+		default:
+			b.WriteString(strings.ToLower(string(r)))
+		}
+	}
+	return b.String()
 }

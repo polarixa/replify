@@ -19,6 +19,7 @@
   - [`fj`: JSON path extraction and transformers](#usage-fj)
   - [Server-Sent Events (SSE) streaming](#usage-sse)
   - [Performance and object pooling](#usage-pooling)
+  - [Scrubbing sensitive data](#usage-scrubbing)
   - [WorkerGroup / Pool: concurrent execution](#usage-workergroup)
 - [API / Configuration Reference](#api-reference)
 - [Best Practices](#best-practices)
@@ -1618,6 +1619,59 @@ An idle pooled wrapper keeps a small fixed amount of memory, because `Release` d
 
 </details>
 
+<a id="usage-scrubbing"></a>
+
+<details>
+<summary><strong>Scrubbing sensitive data: <code>Scrubber</code>, <code>WithScrubber</code>, <code>SetDefaultScrubber</code></strong></summary>
+
+Anything attached with `WithDebuggingKV`, and the text of an error, goes into the JSON response. If a handler logs a full request or a SQL statement into `debug`, a token or a password can reach the client. A `Scrubber` is a safety net in front of the JSON: it redacts values by key name and by regular expression when the wrapper is serialized.
+
+**It is defense in depth, not a guarantee.** Keep "never put secrets in debug" as the rule. A scrubber only finds what it was told to look for, and it has limits (see below).
+
+```go
+// Build once at start-up and share it. A built Scrubber is immutable and safe for concurrent use.
+scrubber := replify.NewScrubberConfig().
+    RedactKeys("authorization", "password", "cookie", "api_key").
+    RedactRegex(`\b[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}\b`). // emails
+    WithRedactPlaceholder("[REDACTED]").                                  // the default
+    MustBuild()                                                           // or Build() to get the error
+
+replify.New().OK().
+    WithScrubber(scrubber).
+    WithDebuggingKV("raw_request", reqHeaders).        // Authorization value is redacted
+    WithDebuggingKV("user_email", "john@example.com"). // the email is redacted
+    WriteJSON(rw)
+```
+
+- **Keys.** `RedactKeys` matches at any depth of a map or struct (by its JSON name), ignoring case and the separators `_`, `-` and space: `api_key`, `api-key`, `apiKey` and `API_KEY` are one key. `X-API-Key` is a different key, so list it as well. The key stays and its value becomes the placeholder; if the value is a map or a slice, the whole subtree is replaced. `RedactKeysContaining("token")` is the broader, opt-in form that also redacts `access_token`.
+- **Regular expressions.** `RedactRegex` uses Go's RE2 syntax, so there is no catastrophic backtracking. It replaces each match, not the whole string, in the order the patterns were added. The patterns are compiled once, in `Build`, and an invalid one is an error there (`MustBuild` panics at start-up instead of at request time). Use `[A-Za-z]{2,}` for a top-level domain: `[A-Z|a-z]` also matches a literal `|`.
+- **Presets are opt-in.** `RedactKeys(replify.DefaultSensitiveKeys()...)` adds a conservative list (`password`, `token`, `authorization`, `cookie`, ...). Nothing is scrubbed unless you configure it.
+- **Safety net.** `replify.SetDefaultScrubber(s)` installs a process-wide scrubber that every wrapper without its own uses, so a forgotten `WithScrubber` does not leak. It is global state: set it once at start-up. A wrapper opts out with `WithoutScrubbing()` or `WithScrubber(nil)`, and its own scrubber replaces the default.
+
+**What is scrubbed.** By default `debug` (including `error_stack_trace`) and the issue message, which is the error text. `WithScope(replify.ScrubDebug, replify.ScrubIssue, replify.ScrubMessage, replify.ScrubMeta)` widens it to the response message and the meta object. It applies everywhere the wrapper is serialized or printed: `JSON` and its variants, `Respond`, every `Write` method, `Dump`, `String`, `Error` (so `fmt` printing), `Logging`, `Slogging`, SSE envelopes, and the Doc methods.
+
+**What is not scrubbed.**
+
+- **The response body (`data`).** A legitimate API response may contain an email address, and rewriting it would corrupt the API. There is no body scope.
+- **Accessors that return your own data**: `Debugging()`, `JSONDebugging*()`, `OnDebugging*()`, `DebuggingString()` and `Cause()`. They are for code that already holds the data, and the library's own streaming code reads `Debugging()`.
+
+The caller's maps and slices are never modified: the scrubber works on a copy and clones only the parts that change, so the stored data stays as you set it. Untouched data serializes byte for byte as it did without a scrubber.
+
+**Fail closed.** A value the scrubber cannot process safely is replaced by the placeholder, never left as it was: a cycle, more than 32 levels of depth, more than 10,000 nodes, a string above 64 KiB, a channel or function, a marshal error, or a panic in a `MarshalJSON` method. The limits can be changed with `WithLimits`.
+
+**Limits.** Scrubbing is best effort. It cannot catch a secret that is encoded (base64, for example), split across several fields, held in an unexported struct field, or that matches no configured key or pattern. Binary `[]byte` is left alone because it is encoded as base64. A struct, or a type with a custom marshaler, is checked through its JSON encoding, so a changed struct comes out with its keys sorted. A very large value is still marshaled in full before it is checked. Treat the scrubber as one layer, not as proof that nothing leaks.
+
+**Cost.** A wrapper without a scrubber pays a nil check and allocates exactly as before. With one, the cost grows with the size of the debug data (Go 1.24.0, darwin/arm64, Apple M2; median of 6 runs, `go test -bench BenchmarkScrubResponse`; one response = `New().OK().WithDebugging(...)` plus `JSON()`, so it includes everything the response costs):
+
+| Debug payload                  | none                          | keys                          | regex                         | keys + regex                  |
+| ------------------------------ | ----------------------------- | ----------------------------- | ----------------------------- | ----------------------------- |
+| small (a few fields)           | 13.5 us, 10.2 KB, 362 allocs  | 16.3 us, 12.8 KB, 404 allocs  | 22.7 us, 12.4 KB, 405 allocs  | 22.9 us, 13.1 KB, 417 allocs  |
+| large (200 rows, ~2,000 nodes) | 438 us, 279 KB, 13,034 allocs | 528 us, 367 KB, 14,265 allocs | 784 us, 376 KB, 15,058 allocs | 745 us, 382 KB, 15,070 allocs |
+
+Run it yourself with `go test -run xxx -bench BenchmarkScrub -benchmem -count 6 .`; numbers vary with the machine.
+
+</details>
+
 <a id="usage-workergroup"></a>
 
 <details>
@@ -2672,7 +2726,7 @@ func main() {
 <summary><strong>Don't</strong></summary>
 
 1. **Don't forget status codes**: `replify.New().WithBody(data)` leaves the status unset.
-2. **Don't expose sensitive debug info in production**: gate `WithDebuggingKV` behind `os.Getenv("ENV") == "development"`; never log secrets such as database passwords.
+2. **Don't expose sensitive debug info in production**: gate `WithDebuggingKV` behind `os.Getenv("ENV") == "development"`; never log secrets such as database passwords. A [scrubber](#usage-scrubbing) adds a second line of defense for the mistakes that still happen, but it is best effort and does not replace this rule.
 3. **Don't use generic error messages**: prefer `"Failed to create user: email already exists"` over `"Error occurred"`.
 4. **Don't ignore error checking** on `UnwrapJSON`.
 

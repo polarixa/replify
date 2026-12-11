@@ -54,6 +54,18 @@ Runnable programs showing the public `replify` API. Each one is self-contained
 | 43  | pool_acquire_release    | `Acquire` / `Release` in a handler, same response as `New`, safe double `Release`, `Release` on `New` is a no-op             | `go run ./examples/43_pool_acquire_release`          |
 | 44  | pool_autorelease        | `AutoRelease` + `Write`: detached outcome on success, error and failed write; no-op on `New`                                 | `go run ./examples/44_pool_autorelease`              |
 | 45  | pool_concurrent_handler | `Acquire` under 200 concurrent requests: no cross-request data or request ID reuse (run with `-race`)                        | `go run -race ./examples/45_pool_concurrent_handler` |
+| 46  | scrub_quickstart        | `NewScrubberConfig`, `RedactKeys`, `RedactRegex`, `MustBuild`, `WithScrubber`; stored data stays untouched                   | `go run ./examples/46_scrub_quickstart`              |
+| 47  | scrub_key_matching      | Case and `_` / `-` / space ignored, subtree replaced, `RedactKeysContaining` and its over-match                              | `go run ./examples/47_scrub_key_matching`            |
+| 48  | scrub_regex_patterns    | Partial matches, several patterns in order, custom placeholder, `Build` error for an invalid pattern                         | `go run ./examples/48_scrub_regex_patterns`          |
+| 49  | scrub_value_types       | `http.Header`, `url.Values`, structs by JSON name, pointers, `json.RawMessage`, custom `MarshalJSON`                         | `go run ./examples/49_scrub_value_types`             |
+| 50  | scrub_scope             | Default scope, `WithScope` (`ScrubMessage`, `ScrubMeta`), the body is never scrubbed                                         | `go run ./examples/50_scrub_scope`                   |
+| 51  | scrub_errors            | Issue message, stack trace in debug, `Error()` via `fmt`, `Cause()` stays raw                                                | `go run ./examples/51_scrub_errors`                  |
+| 52  | scrub_http_handler      | Real life: POST handler putting request headers, query and parsed body in debug, shared scrubber, client check               | `go run ./examples/52_scrub_http_handler`            |
+| 53  | scrub_default_scrubber  | `SetDefaultScrubber`, own scrubber wins, `WithoutScrubbing` / `WithScrubber(nil)`, removing the default                      | `go run ./examples/53_scrub_default_scrubber`        |
+| 54  | scrub_presets           | `DefaultSensitiveKeys` is opt-in, extended with your own keys                                                                | `go run ./examples/54_scrub_presets`                 |
+| 55  | scrub_fail_closed       | Depth bomb, string above the cap, channel, function, panicking `MarshalJSON`, node limit, `WithLimits`                       | `go run ./examples/55_scrub_fail_closed`             |
+| 56  | scrub_output_paths      | JSON, Respond, WriteJSON, String, fmt, Logging, Doc and Dump are scrubbed; `Debugging()` is not                              | `go run ./examples/56_scrub_output_paths`            |
+| 57  | scrub_concurrent_pooled | One shared scrubber under 200 concurrent requests with `Acquire` + `AutoRelease` (run with `-race`)                          | `go run -race ./examples/57_scrub_concurrent_pooled` |
 
 Examples 39 to 42 share `examples/internal/exutil` (a development logger and a small SSE client parser). It belongs to the
 examples, not to the replify API.
@@ -74,6 +86,18 @@ below, which are recorded as findings F1 to F13 in `docs/development/stream-refa
   `Read` blocks cannot be cancelled until the read returns.
 - **`WithReadTimeout` / `WithWriteTimeout` store values but are not enforced (F10)**, and the throttle wait ignores cancellation (F6b).
 - **A receive in which chunks fail to decompress can still return 200 (F11).**
+
+Examples 46 to 57 cover the public scrubbing API in `scrub.go`, `scrub_default.go` and `scrub_wrapper.go`. They use
+`examples/internal/exutil` for two small helpers (`DebugJSON`, `Envelope`). Scrubbing is best effort; example 52 shows the main
+real-life pitfall: put the parsed body in `debug` (so keys can match), not a raw JSON string.
+
+## Scrubbing examples: not covered and known limits
+
+- **A cyclic value in `debug` is not shown (finding S1).** `Respond` hashes `debug` for its response cache before the scrubber runs,
+  and that hash recurses forever on a cycle, so the process dies with a fatal stack overflow, with or without a scrubber. The
+  scrubber's own cycle detection is therefore not reachable through a wrapper. Reported, not fixed.
+- **SSE envelopes and `Slogging` are not run separately.** They use the same scrubbed paths as `JSON` and `String` (examples 56 and 51).
+- **Secrets inside a string are found only by regex.** A key cannot match inside `{"password":"x"}` kept as text (example 52).
 
 ## Running everything
 
