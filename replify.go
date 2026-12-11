@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"reflect"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 
@@ -49,6 +50,10 @@ func (w *wrapper) Available() bool {
 // a wrapper to an `error` variable to test for failure; call [wrapper.IsError]
 // (or compare [wrapper.Error] to "") instead.
 //
+// With a [Scrubber] that covers [ScrubIssue] (the default), the text is scrubbed, because fmt calls
+// this method to print a wrapper (%v, %s) and the text can hold a secret. [wrapper.Cause] returns the
+// original error value, unscrubbed.
+//
 // Returns:
 //   - The error message, or an empty string if no error is present.
 func (w *wrapper) Error() string {
@@ -59,7 +64,11 @@ func (w *wrapper) Error() string {
 	if cause == nil {
 		return ""
 	}
-	return cause.Error()
+	msg := cause.Error()
+	if sc := w.activeScrubber(); sc.has(ScrubIssue) {
+		return sc.scrubText(msg)
+	}
+	return msg
 }
 
 // Cause traverses the error chain and returns the underlying cause of the error
@@ -1883,6 +1892,8 @@ func (w *wrapper) Clone() *wrapper {
 		span:       w.span,
 		bodyBase64: w.bodyBase64,
 		request:    w.request,
+		scrubber:   w.scrubber, // immutable and shared, so the clone serializes like the original
+		noScrub:    w.noScrub,
 	}
 
 	// Clone header
@@ -3733,7 +3744,7 @@ func (w *wrapper) String() string {
 		sw.AppendF("path=%q", w.path).Space()
 	}
 	if strutil.IsNotEmpty(w.message) {
-		sw.AppendF("message=%q", w.message).Space()
+		sw.AppendF("message=%q", w.scrubbedMessage()).Space()
 	}
 	if w.IsError() {
 		sw.AppendF("error=%q", w.Error()).Space()
@@ -3748,19 +3759,19 @@ func (w *wrapper) String() string {
 		sw.AppendF("pagination=%q", w.pagination.String()).Space()
 	}
 	if w.IsMetaPresent() {
-		sw.AppendF("meta=%q", w.meta.String()).Space()
+		sw.AppendF("meta=%q", w.scrubbedMetaString()).Space()
 	}
 	if w.IsHeaderPresent() {
 		sw.AppendF("header=%q", w.header.String()).Space()
 	}
 	if w.IsDebuggingPresent() {
-		sw.AppendF("debug=%q", conv.StringOrEmpty(w.debug)).Space()
+		sw.AppendF("debug=%q", conv.StringOrEmpty(w.scrubbedDebug())).Space()
 	}
 	if w.IsCursorPresent() {
 		sw.AppendF("cursor=%q", w.cursor.String()).Space()
 	}
 	if w.IsIssuePresent() {
-		sw.AppendF("issue=%q", w.issue.String()).Space()
+		sw.AppendF("issue=%q", w.scrubbedIssueString()).Space()
 	}
 	if w.IsLinksPresent() {
 		sw.AppendF("links=%q", w.links.String()).Space()
@@ -4567,6 +4578,11 @@ func (w *wrapper) hash256Complex() string {
 	if err != nil {
 		return ""
 	}
+	// A different scrubber must never be served another one's cached output. The id is appended
+	// only when a scrubber applies, so a wrapper without one hashes, and allocates, as before.
+	if id := w.scrubberID(); id != 0 {
+		h += "#s" + strconv.FormatUint(id, 10)
+	}
 	return h
 }
 
@@ -4635,6 +4651,7 @@ func (w *wrapper) autoAdjust() {
 //   - A `map[string]interface{}` containing the structured response data.
 func (w *wrapper) build() map[string]any {
 	m := make(map[string]any)
+	sc := w.activeScrubber() // nil when scrubbing is off; every use below is guarded by sc.has
 	if w.IsStatusCodePresent() {
 		m["status_code"] = w.statusCode
 	}
@@ -4642,7 +4659,11 @@ func (w *wrapper) build() map[string]any {
 		m["path"] = w.path
 	}
 	if strutil.IsNotEmpty(w.message) {
-		m["message"] = w.message
+		if sc.has(ScrubMessage) {
+			m["message"] = sc.scrubText(w.message)
+		} else {
+			m["message"] = w.message
+		}
 	}
 	if w.IsBodyPresent() && !w.skipBody {
 		m["data"] = safeCastValueSupervised(w.data)
@@ -4654,19 +4675,33 @@ func (w *wrapper) build() map[string]any {
 		m["pagination"] = w.pagination.Respond()
 	}
 	if w.IsMetaPresent() {
-		m["meta"] = w.meta.Respond()
+		if sc.has(ScrubMeta) {
+			m["meta"] = sc.scrubValue(w.meta.Respond())
+		} else {
+			m["meta"] = w.meta.Respond()
+		}
 	}
 	if w.IsHeaderPresent() {
 		m["header"] = w.header.Respond()
 	}
 	if w.IsDebuggingPresent() {
-		m["debug"] = w.debug
+		if sc.has(ScrubDebug) {
+			m["debug"] = sc.scrubValue(w.debug) // a scrubbed copy; w.debug itself is never modified
+		} else {
+			m["debug"] = w.debug
+		}
 	}
 	if w.IsCursorPresent() {
 		m["cursor"] = w.cursor.Respond()
 	}
 	if w.IsIssuePresent() {
-		m["issue"] = w.issue.Respond()
+		im := w.issue.Respond()
+		if sc.has(ScrubIssue) {
+			if msg, ok := im["message"].(string); ok {
+				im["message"] = sc.scrubText(msg)
+			}
+		}
+		m["issue"] = im
 	}
 	if w.IsLinksPresent() {
 		m["_links"] = w.links.Respond()

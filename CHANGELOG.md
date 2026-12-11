@@ -26,6 +26,20 @@ reorganises files internally is not marked as breaking.
 
 ### Added
 
+- Added automatic scrubbing of sensitive data in the response, as a best-effort second line of defense in front of the JSON.
+  `NewScrubberConfig` builds an immutable `Scrubber` (`RedactKeys`, `RedactKeysContaining`, `RedactRegex`,
+  `WithRedactPlaceholder`, `WithScope`, `WithLimits`, `Build`, `MustBuild`) that is safe for concurrent use. `wrapper.WithScrubber`
+  attaches it; `SetDefaultScrubber` installs a process-wide one, and `wrapper.WithoutScrubbing` (or `WithScrubber(nil)`) opts a
+  wrapper out. `DefaultSensitiveKeys` is an opt-in list of common credential keys. By default `debug` (with the stack trace) and the
+  issue message are scrubbed; `ScrubMessage` and `ScrubMeta` widen the scope, and the body is never scrubbed. Keys match
+  case-insensitively and ignore `_`, `-` and spaces, recursively through maps, slices, arrays, pointers, `http.Header`,
+  `url.Values` and structs (by JSON name); a sensitive key replaces its whole subtree. Regular expressions are compiled once and
+  replace each match. The caller's data is never modified, and the result fails closed: a cycle, a depth, node or size limit, an
+  unsupported type or a panicking marshaler yields `[REDACTED]`. It applies to `JSON`, `Respond`, every `Write` method, `Dump`,
+  `String`, `Error` (so `fmt` printing), `Logging`, `Slogging`, SSE envelopes and the Doc methods; `Debugging`, `JSONDebugging*`
+  and `Cause` return your own data and are not scrubbed. The change is additive and standard library only: a wrapper without a
+  scrubber serializes byte for byte as before and allocates the same. Scrubbing is best effort: it cannot catch encoded, split or
+  unconfigured secrets and does not replace never logging them.
 - Added object pooling for the response wrapper: `Acquire` takes a wrapper from an internal `sync.Pool` (equal to what `New`
   returns), `Release` resets it and returns it, and `AutoRelease` makes the next Write method (`Write`, `WriteJSON`,
   `WriteFile`, `ServeFile`, `WriteBinary`, `WriteJSONSignature*`) release it when it returns, also on failure or panic; the
