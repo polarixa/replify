@@ -16,7 +16,7 @@ reorganises files internally is not marked as breaking.
 <details>
 <summary><strong>Version index</strong></summary>
 
-- **v1.0.x** — [v1.0.59](#v1059---2026-12-08), [v1.0.58](#v1058---2026-11-22)
+- **v1.0.x** — [v1.0.61](#v1061---2026-12-11), [v1.0.60](#v1060---2026-12-10), [v1.0.59](#v1059---2026-12-08), [v1.0.58](#v1058---2026-11-22)
 - **v0.1.x** — [v0.1.56](#v0156---2026-10-21), [v0.1.55](#v0155---2026-10-16), [v0.1.54](#v0154---2026-10-14), [v0.1.53](#v0153---2026-10-05), [v0.1.52](#v0152---2026-10-05), [v0.1.51](#v0151---2026-10-04), [v0.1.50](#v0150---2026-10-03), [v0.1.49](#v0149---2026-10-02), [v0.1.48](#v0148---2026-10-01), [v0.1.47](#v0147---2026-09-29), [v0.1.46](#v0146---2026-09-19), [v0.1.45](#v0145---2026-09-18), [v0.1.44](#v0144---2026-09-07), [v0.1.43](#v0143---2026-09-06), [v0.1.42](#v0142---2026-09-05), [v0.1.41](#v0141---2026-09-02), [v0.1.40](#v0140---2026-09-01), [v0.1.39](#v0139---2026-08-31), [v0.1.38](#v0138---2026-08-31), [v0.1.37](#v0137---2026-08-22), [v0.1.36](#v0136---2026-08-19), [v0.1.35](#v0135---2026-08-19), [v0.1.34](#v0134---2026-08-16), [v0.1.33](#v0133---2026-08-15), [v0.1.32](#v0132---2026-08-14), [v0.1.31](#v0131---2026-08-12), [v0.1.30](#v0130---2026-08-10), [v0.1.29](#v0129---2026-08-09), [v0.1.28](#v0128---2026-07-27), [v0.1.27](#v0127---2026-07-25), [v0.1.26](#v0126---2026-07-24), [v0.1.25](#v0125---2026-07-22), [v0.1.24](#v0124---2026-06-14), [v0.1.23](#v0123---2026-05-29), [v0.1.22](#v0122---2026-05-29), [v0.1.21](#v0121---2026-05-29), [v0.1.20](#v0120---2026-05-27), [v0.1.19](#v0119---2026-05-24), [v0.1.18](#v0118---2026-05-02), [v0.1.17](#v0117---2026-04-18), [v0.1.16](#v0116---2026-04-18), [v0.1.15](#v0115---2026-04-16), [v0.1.14](#v0114---2026-04-15), [v0.1.13-rc.1](#v0113-rc1---2026-04-15), [v0.1.12](#v0112---2026-04-12), [v0.1.12-rc.2](#v0112-rc2---2026-04-12), [v0.1.12-rc.1](#v0112-rc1---2026-04-12), [v0.1.11](#v0111---2026-04-11), [v0.1.10](#v0110---2026-04-05), [v0.1.9](#v019---2026-04-05), [v0.1.8](#v018---2026-04-05), [v0.1.7](#v017---2026-04-05), [v0.1.6](#v016---2026-04-04), [v0.1.5](#v015---2026-04-03), [v0.1.4](#v014---2026-04-03), [v0.1.2](#v012---2026-04-02), [v0.1.1](#v011---2026-03-30), [v0.1.0](#v010---2026-03-09)
 - **v0.0.x** — [v0.0.9](#v009---2026-03-08), [v0.0.8](#v008---2026-03-06), [v0.0.7](#v007---2026-03-04), [v0.0.6](#v006---2026-03-02), [v0.0.5](#v005---2026-03-02), [v0.0.5-beta.1](#v005-beta1---2026-02-28), [v0.0.4](#v004---2026-02-28), [v0.0.4-beta.1](#v004-beta1---2026-02-26), [v0.0.3](#v003---2026-02-26), [v0.0.2](#v002---2026-02-20), [v0.0.1](#v001---2026-01-29)
 
@@ -24,22 +24,40 @@ reorganises files internally is not marked as breaking.
 
 ## [Unreleased]
 
+- No unreleased changes since `v1.0.61`.
+
+## [v1.0.61] - 2026-12-11
+
 ### Added
 
-- Added automatic scrubbing of sensitive data in the response, as a best-effort second line of defense in front of the JSON.
-  `NewScrubberConfig` builds an immutable `Scrubber` (`RedactKeys`, `RedactKeysContaining`, `RedactRegex`,
-  `WithRedactPlaceholder`, `WithScope`, `WithLimits`, `Build`, `MustBuild`) that is safe for concurrent use. `wrapper.WithScrubber`
-  attaches it; `SetDefaultScrubber` installs a process-wide one, and `wrapper.WithoutScrubbing` (or `WithScrubber(nil)`) opts a
-  wrapper out. `DefaultSensitiveKeys` is an opt-in list of common credential keys. By default `debug` (with the stack trace) and the
-  issue message are scrubbed; `ScrubMessage` and `ScrubMeta` widen the scope, and the body is never scrubbed. Keys match
-  case-insensitively and ignore `_`, `-` and spaces, recursively through maps, slices, arrays, pointers, `http.Header`,
-  `url.Values` and structs (by JSON name); a sensitive key replaces its whole subtree. Regular expressions are compiled once and
-  replace each match. The caller's data is never modified, and the result fails closed: a cycle, a depth, node or size limit, an
-  unsupported type or a panicking marshaler yields `[REDACTED]`. It applies to `JSON`, `Respond`, every `Write` method, `Dump`,
-  `String`, `Error` (so `fmt` printing), `Logging`, `Slogging`, SSE envelopes and the Doc methods; `Debugging`, `JSONDebugging*`
-  and `Cause` return your own data and are not scrubbed. The change is additive and standard library only: a wrapper without a
-  scrubber serializes byte for byte as before and allocates the same. Scrubbing is best effort: it cannot catch encoded, split or
-  unconfigured secrets and does not replace never logging them.
+- Added automatic scrubbing of sensitive data in the response as a best-effort second line of defense in
+  front of the JSON. `NewScrubberConfig` builds an immutable `Scrubber` that is safe for concurrent use
+  (`RedactKeys`, `RedactKeysContaining`, `RedactRegex`, `WithRedactPlaceholder`, `WithScope`,
+  `WithLimits`, `Build`, `MustBuild`). Keys match case-insensitively, ignoring `_`, `-` and spaces,
+  recursively through maps, slices, arrays, pointers, `http.Header`, `url.Values` and structs by JSON
+  name, and a sensitive key replaces its whole subtree. Regular expressions use RE2, are compiled once
+  in `Build`, and replace each match, not the whole string.
+- Added `wrapper.WithScrubber` to attach a scrubber, `SetDefaultScrubber` and `DefaultScrubber` for a
+  process-wide fallback, `wrapper.WithoutScrubbing` (or `WithScrubber(nil)`) to opt a wrapper out, and
+  `DefaultSensitiveKeys` as an opt-in list of common credential keys. Nothing is redacted until keys or
+  patterns are configured. `debug` (including the stack trace) and the issue message are scrubbed by
+  default; `ScrubMessage` and `ScrubMeta` widen the scope. The response body is never scrubbed, because
+  rewriting a legitimate API response would corrupt it, and the accessors that return the caller's own
+  data (`Debugging`, `JSONDebugging*`, `Cause`) are left as-is. Scrubbing applies wherever the wrapper
+  is serialized or printed: `JSON` and its variants, `Respond`, every `Write` method, `Dump`, `String`,
+  `Error` (so `fmt` printing), `Logging`, `Slogging`, SSE envelopes and the Doc methods.
+- Scrubbing works on a copy and clones only the parts that change, so the caller's maps and slices are
+  never modified. It fails closed: a cycle, more than 32 levels of depth, more than 10,000 nodes, a
+  string above 64 KiB, an unsupported type, a marshal error or a panic in `MarshalJSON` yields
+  `[REDACTED]` (or the placeholder set by `WithRedactPlaceholder`) instead of the original value. A
+  wrapper without a scrubber serializes byte for byte as before and allocates the same. Scrubbing is
+  best effort: it cannot catch encoded, split or unconfigured secrets, so it does not replace never
+  logging them.
+
+## [v1.0.60] - 2026-12-10
+
+### Added
+
 - Added object pooling for the response wrapper: `Acquire` takes a wrapper from an internal `sync.Pool` (equal to what `New`
   returns), `Release` resets it and returns it, and `AutoRelease` makes the next Write method (`Write`, `WriteJSON`,
   `WriteFile`, `ServeFile`, `WriteBinary`, `WriteJSONSignature*`) release it when it returns, also on failure or panic; the
@@ -1161,6 +1179,8 @@ reorganises files internally is not marked as breaking.
   `pkg/encoding`, `pkg/hashy`, `pkg/match`, `pkg/msort`, `pkg/randn`, `pkg/ref` and
   `pkg/strutil`.
 
+[v1.0.61]: https://github.com/polarixa/replify/compare/v1.0.60...v1.0.61
+[v1.0.60]: https://github.com/polarixa/replify/compare/v1.0.59...v1.0.60
 [v1.0.59]: https://github.com/polarixa/replify/compare/v1.0.58...v1.0.59
 [v1.0.58]: https://github.com/polarixa/replify/compare/v1.0.57...v1.0.58
 [v0.1.56]: https://github.com/polarixa/replify/compare/v0.1.55...v0.1.56
