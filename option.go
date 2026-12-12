@@ -571,3 +571,18 @@ func WithBodyBase64Bytes(body []byte) ROption {
 		w.bodyBase64 = true
 	}
 }
+
+// WithGzip returns an [ROption] that opts in to gzip compression, see [wrapper.WithGzip].
+func WithGzip() ROption {
+	return func(w *wrapper) {
+		w.WithGzip()
+	}
+}
+
+// WithGzipLevel returns an [ROption] that opts in to gzip compression with the given level, see
+// [wrapper.WithGzipLevel].
+func WithGzipLevel(level int) ROption {
+	return func(w *wrapper) {
+		w.WithGzipLevel(level)
+	}
+}

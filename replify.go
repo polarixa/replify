@@ -1892,6 +1892,7 @@ func (w *wrapper) Clone() *wrapper {
 		span:       w.span,
 		bodyBase64: w.bodyBase64,
 		request:    w.request,
+		gzipMode:   w.gzipMode,
 		scrubber:   w.scrubber, // immutable and shared, so the clone serializes like the original
 		noScrub:    w.noScrub,
 	}

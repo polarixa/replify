@@ -24,7 +24,19 @@ reorganises files internally is not marked as breaking.
 
 ## [Unreleased]
 
-- No unreleased changes since `v1.0.61`.
+### Added
+
+- Added opt-in gzip response compression: `wrapper.WithGzip` and `wrapper.WithGzipLevel` (and the `WithGzip` and
+  `WithGzipLevel` options for `Wrap`), plus `ErrGzipInvalidLevel`. Nothing is compressed unless it is enabled,
+  and a wrapper without it behaves and allocates as before. The client's `Accept-Encoding` is read from the request
+  attached with `WithRequest` (or passed to `ServeFile`), following RFC 9110 (lists, `x-gzip`, `*`, `q=0`);
+  without a request nothing is compressed. A compressed response has `Content-Encoding: gzip`, no `Content-Length`,
+  no `Accept-Ranges`, a weak `ETag` and `Vary: Accept-Encoding` (added once, also when the client does not accept
+  gzip). It works in `Write`, `WriteJSON`, `WriteBinary`, `WriteFile`, `ServeFile` and the `WriteJSONSignature`
+  methods, and is skipped for `HEAD`, `1xx`, `204`, `206`, `304`, empty bodies, an existing `Content-Encoding` or
+  `Content-Range`, and already-compressed or `text/event-stream` content types. Writers are pooled per level and
+  stream through fixed buffers. SSE and `StreamingWrapper` are not compressed. See the README for the limitations
+  and the BREACH note.
 
 ## [v1.0.61] - 2026-12-11
 

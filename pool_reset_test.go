@@ -120,7 +120,7 @@ func TestWrapperResetCoversEveryField(t *testing.T) {
 // TestWrapperFieldCount is a tripwire: it fails when a field is added to or removed from wrapper,
 // so that the author looks at reset, Clone and the pool docs on purpose.
 func TestWrapperFieldCount(t *testing.T) {
-	const want = 28 // 26 + scrubber and noScrub (reset clears both, Clone copies both)
+	const want = 29 // 26 + scrubber and noScrub + gzipMode (reset clears all, Clone copies them)
 	if got := reflect.TypeOf(wrapper{}).NumField(); got != want {
 		t.Fatalf("wrapper has %d fields, the pool code was written for %d: review (*wrapper).reset, "+
 			"update this constant and the wrapper field inventory in the docs", got, want)

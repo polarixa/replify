@@ -66,8 +66,18 @@ Runnable programs showing the public `replify` API. Each one is self-contained
 | 55  | scrub_fail_closed       | Depth bomb, string above the cap, channel, function, panicking `MarshalJSON`, node limit, `WithLimits`                       | `go run ./examples/55_scrub_fail_closed`             |
 | 56  | scrub_output_paths      | JSON, Respond, WriteJSON, String, fmt, Logging, Doc and Dump are scrubbed; `Debugging()` is not                              | `go run ./examples/56_scrub_output_paths`            |
 | 57  | scrub_concurrent_pooled | One shared scrubber under 200 concurrent requests with `Acquire` + `AutoRelease` (run with `-race`)                          | `go run -race ./examples/57_scrub_concurrent_pooled` |
+| 58  | gzip_quickstart         | `WithRequest` + `WithGzip`: plain vs gzip size, `Vary`, transparent client decode                                            | `go run ./examples/58_gzip_quickstart`               |
+| 59  | gzip_negotiation        | `Accept-Encoding` parsing: lists, case, `x-gzip`, `*`, `q=0`, malformed q, several header lines                              | `go run ./examples/59_gzip_negotiation`              |
+| 60  | gzip_levels             | `WithGzipLevel` for every level, and `ErrGzipInvalidLevel` for an invalid one                                                | `go run ./examples/60_gzip_levels`                   |
+| 61  | gzip_write_paths        | gzip on JSON, binary, `WriteFile`, a 500 error response and a signed response; a PNG is skipped                              | `go run ./examples/61_gzip_write_paths`              |
+| 62  | gzip_servefile          | `ServeFile` + gzip: weak ETag, `Range` 206, 416, 304 and HEAD stay plain                                                     | `go run ./examples/62_gzip_servefile`                |
+| 63  | gzip_skip_cases         | HEAD, 204, 304, existing `Content-Encoding`, compressed type, empty body, no request: not compressed                         | `go run ./examples/63_gzip_skip_cases`               |
+| 64  | gzip_headers            | `Vary` added once (list, case, `*`), `Content-Length`/`Accept-Ranges`/digest removed, strong ETag weakened                   | `go run ./examples/64_gzip_headers`                  |
+| 65  | gzip_options_pooling    | `Wrap` option, `Clone`, `Acquire` + `AutoRelease` under 200 concurrent requests (run with `-race`)                           | `go run -race ./examples/65_gzip_options_pooling`    |
+| 66  | gzip_middleware         | gzip behind `Logger` + `Recovery`; a panic yields the plain 500 response                                                     | `go run ./examples/66_gzip_middleware`               |
+| 67  | gzip_sse_not_compressed | Limitation: `WithGzip` does not affect an SSE stream                                                                         | `go run ./examples/67_gzip_sse_not_compressed`       |
 
-Examples 39 to 42 share `examples/internal/exutil` (a development logger and a small SSE client parser). It belongs to the
+Examples 39 to 42 and 58 to 67 share `examples/internal/exutil` (a development logger, a small SSE client parser and a raw-HTTP fetch helper for the gzip examples). It belongs to the
 examples, not to the replify API.
 
 ## Streaming examples: not covered and known limits

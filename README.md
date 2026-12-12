@@ -20,6 +20,7 @@
   - [Server-Sent Events (SSE) streaming](#usage-sse)
   - [Performance and object pooling](#usage-pooling)
   - [Scrubbing sensitive data](#usage-scrubbing)
+  - [Gzip compression](#usage-gzip)
   - [WorkerGroup / Pool: concurrent execution](#usage-workergroup)
 - [API / Configuration Reference](#api-reference)
 - [Best Practices](#best-practices)
@@ -1669,6 +1670,61 @@ The caller's maps and slices are never modified: the scrubber works on a copy an
 | large (200 rows, ~2,000 nodes) | 438 us, 279 KB, 13,034 allocs | 528 us, 367 KB, 14,265 allocs | 784 us, 376 KB, 15,058 allocs | 745 us, 382 KB, 15,070 allocs |
 
 Run it yourself with `go test -run xxx -bench BenchmarkScrub -benchmem -count 6 .`; numbers vary with the machine.
+
+</details>
+
+<a id="usage-gzip"></a>
+
+<details>
+<summary><strong>Gzip compression</strong></summary>
+
+Compression is **opt-in**. Without `WithGzip` nothing changes: responses are never compressed, and the default path costs one integer comparison. It uses only `compress/gzip`.
+
+```go
+func ListUsers(rw http.ResponseWriter, r *http.Request) {
+    replify.New().OK().
+        WithRequest(r). // gzip needs the request to read Accept-Encoding
+        WithBody(users).
+        WithGzip(). // or WithGzipLevel(gzip.BestSpeed)
+        Write(rw)
+}
+```
+
+**Behavior**
+
+- The request comes from `WithRequest(r)` (or the `req` argument of `ServeFile`). **Without a request nothing is compressed**, because compressing for a client that did not ask for it would break it.
+- `Accept-Encoding` is read per RFC 9110: comma-separated lists, any case, `x-gzip` as an alias, `*` as a wildcard, and `gzip;q=0` meaning "no". A malformed `q` counts as "no". An explicit `gzip` entry wins over `*`.
+- A compressed response carries `Content-Encoding: gzip` and **no `Content-Length`**. `Accept-Ranges` and digest headers are removed, and a strong `ETag` becomes weak (`W/"..."`). The server may still add the true compressed length itself for a small buffered body.
+- `Vary: Accept-Encoding` is added once (also when the client does not accept gzip, and on `304`), without duplicating an existing `Vary`, and left alone for `Vary: *`.
+- The level is `gzip.DefaultCompression` unless `WithGzipLevel` is used (`-2`, `-1`, `0` to `9`). An invalid level records `ErrGzipInvalidLevel` (see `Cause()`) and keeps the previous setting. `BestSpeed` costs noticeably less CPU than the default for a somewhat larger body.
+- It works in `Write`, `WriteJSON`, `WriteBinary`, `WriteFile`, `ServeFile`, the `WriteJSONSignature*` methods and error responses. Writers are pooled per level, and the body streams through the compressor's fixed buffers, so memory does not grow with the body size.
+
+**Never compressed:** `HEAD`, `1xx`, `204`, `206` and `304` responses, empty bodies, responses that already have `Content-Encoding` or `Content-Range`, and already-compressed or streaming content types (images except SVG, audio, video, zip/gzip/bzip2/xz/zstd/7z/rar, PDF, WOFF fonts, `text/event-stream`). The list cannot be overridden.
+
+**Limitations**
+
+- `ServeFile` does not compress `Range` requests (`206`) and `416` responses; clients that rely on ranges get plain bytes.
+- `WriteFile` loses any `sendfile`-style optimization of the server, because the bytes pass through the compressor.
+- SSE and `StreamingWrapper` write outside these methods and are never compressed. A compressed event stream needs a flush per event, and proxies and clients often mishandle it.
+- A proxy or CDN that compresses too may double the work, or strip `Content-Encoding`; compress in one place.
+- Small bodies can get slower: gzip adds CPU (see below) and, for a few hundred bytes, little size gain. There is no minimum-size threshold.
+- Without `WithRequest` there is no compression, and `WithRequest` also fills the metadata and path from the request, as it always has.
+- **Security:** compressing a response that mixes secrets with attacker-influenced content over TLS can enable BREACH-style attacks. That is why it is opt-in; do not enable it for such responses.
+
+**Cost** (Go 1.24.0, darwin/arm64, Apple M2; median of 5 runs, `go test -bench 'Gzip' -benchmem`; the writer discards the body; the "small" response has 10 items, the "large" one 5,000):
+
+| Case                              | Time/op | Allocs/op      |
+| --------------------------------- | ------- | -------------- |
+| gzip off, small (default path)    | 22.7 µs | 638            |
+| gzip on, small, `BestSpeed`       | 36 µs   | 642            |
+| gzip on, small, default           | 62 µs   | 642            |
+| gzip on, large, `BestSpeed`       | 9.3 ms  | 244,940        |
+| gzip on, large, default           | 11.8 ms | 244,947        |
+| gzip on, large, `BestCompression` | 17.3 ms | 244,945        |
+| 12 KB body, pooled writer         | 37.5 µs | 32             |
+| 12 KB body, new writer each time  | 132 µs  | 17 (814 KB/op) |
+
+The default path was measured against `developer` before the change: 22.5 µs and 638 allocs/op, 22.7 µs and 638 allocs/op after (within noise). `benchstat` was not available, so medians were computed directly.
 
 </details>
 
