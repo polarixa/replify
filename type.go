@@ -601,6 +601,7 @@ type wrapper struct {
 	links      *links         // HATEOAS links associated with the response.
 	request    *http.Request  // Stored HTTP request associated with the response, used for resolving relative URLs.
 	bodyBase64 bool           // Indicates whether the body is Base64-encoded.
+	gzipMode   int8           // Gzip opt-in, see gzip.go: 0 is off, otherwise gzip level + 3.
 
 	// Pool bookkeeping, see pool.go. These two fields are not response state: reset keeps pool and
 	// clears autoRelease. Clone and New leave them zero, so those wrappers are never recycled.

@@ -44,6 +44,10 @@ func (r *wrapper) WriteFile(w http.ResponseWriter) (out *wrapper) {
 	if w == nil {
 		return r.WithErrorAck(NewError("WriteFile requires a non-nil http.ResponseWriter to stream the file response"))
 	}
+	w, gz := r.gzipWrap(w, nil) // gzip is opt-in, see WithGzip; a single comparison when it is off
+	if gz != nil {
+		defer r.gzipFinish(gz)
+	}
 	if r.EqualHeader(NoContent) {
 		w.WriteHeader(r.StatusCode())
 		return r
@@ -185,6 +189,10 @@ func (r *wrapper) ServeFile(w http.ResponseWriter, req *http.Request) (out *wrap
 	if req == nil {
 		return r.WithErrorAck(NewError("ServeFile requires a non-nil *http.Request to serve the file response"))
 	}
+	w, gz := r.gzipWrap(w, req) // gzip is opt-in, see WithGzip; a single comparison when it is off
+	if gz != nil {
+		defer r.gzipFinish(gz)
+	}
 	if r.EqualHeader(NoContent) {
 		w.WriteHeader(r.StatusCode())
 		return r
@@ -283,6 +291,10 @@ func (r *wrapper) WriteBinary(w http.ResponseWriter) (out *wrapper) {
 	}
 	if w == nil {
 		return r.WithErrorAck(NewError("WriteBinary requires a non-nil http.ResponseWriter to write the binary response"))
+	}
+	w, gz := r.gzipWrap(w, nil) // gzip is opt-in, see WithGzip; a single comparison when it is off
+	if gz != nil {
+		defer r.gzipFinish(gz)
 	}
 	if r.EqualHeader(NoContent) {
 		w.WriteHeader(r.StatusCode())
@@ -383,6 +395,10 @@ func (r *wrapper) WriteJSON(w http.ResponseWriter, ignoringJSONfields ...string)
 	}
 	if w == nil {
 		return r.WithErrorAck(NewError("WriteJSON requires a non-nil http.ResponseWriter to write the JSON response"))
+	}
+	w, gz := r.gzipWrap(w, nil) // gzip is opt-in, see WithGzip; a single comparison when it is off
+	if gz != nil {
+		defer r.gzipFinish(gz)
 	}
 	if r.EqualHeader(NoContent) {
 		w.WriteHeader(r.StatusCode())
