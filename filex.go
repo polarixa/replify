@@ -578,6 +578,33 @@ func (FileSystem) ListDirDirs(path string) ([]string, *wrapper) {
 	return v, fsAck("ListDirDirs", err)
 }
 
+// WalkDir walks the tree at root and calls fn for each entry, as sysx.WalkDir
+// does: fs.SkipDir and fs.SkipAll work, and symbolic links are not followed. A
+// root that is not a directory fails with 400 and a missing one, if fn returns
+// the error it is given, with 404. Any other error returned by fn is
+// classified like a file system error. fn must not be nil.
+func (FileSystem) WalkDir(root string, fn fs.WalkDirFunc) (bool, *wrapper) {
+	return fsAckb("WalkDir", sysx.WalkDir(root, fn))
+}
+
+// Glob returns the paths that match pattern, as filepath.Glob does. No match is
+// an empty slice with a successful response; a malformed pattern fails with
+// 400. Errors reading directories are ignored.
+func (FileSystem) Glob(pattern string) ([]string, *wrapper) {
+	v, err := sysx.Glob(pattern)
+	return v, fsAck("Glob", err)
+}
+
+// FindFiles returns the sorted paths of the regular files below root whose base
+// name matches the wildcard pattern ("*" and "?"). Symbolic links are neither
+// returned nor followed. An empty root or pattern, or a root that is not a
+// directory, fails with 400 and a missing root with 404. The first error stops
+// the search, and the matches found so far are returned.
+func (FileSystem) FindFiles(root, pattern string) ([]string, *wrapper) {
+	v, err := sysx.FindFiles(root, pattern)
+	return v, fsAck("FindFiles", err)
+}
+
 // IsDirEmpty reports whether the directory has no entries. A directory with
 // entries answers false with 409, a file with 400.
 func (FileSystem) IsDirEmpty(path string) (bool, *wrapper) {
