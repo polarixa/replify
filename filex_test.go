@@ -486,7 +486,7 @@ func TestFS_UnwrapKeepsNestedScrubbing(t *testing.T) {
 func TestFS_CoversSysx(t *testing.T) {
 	excluded := map[string]bool{"SafeRemove": true, "SafeRemoveAll": true} // discard errors
 	methods := reflect.TypeOf(FS)
-	for _, name := range []string{"file.go", "dir.go", "path.go", "opread.go", "opwrite.go", "opopen.go", "resource.go", "tempfile.go", "memblob.go", "mime.go"} {
+	for _, name := range []string{"file.go", "dir.go", "path.go", "opread.go", "opwrite.go", "opopen.go", "resource.go", "tempfile.go", "memblob.go", "mime.go", "walk.go"} {
 		file, err := parser.ParseFile(token.NewFileSet(), filepath.Join("pkg", "sysx", name), nil, 0)
 		if err != nil {
 			t.Fatal(err)

@@ -3,6 +3,7 @@ package replify
 import (
 	"errors"
 	"io/fs"
+	"path/filepath"
 )
 
 // fsClass describes how a file system error is reported.
@@ -36,7 +37,8 @@ func classifyFS(err error) fsClass {
 		return fsClass{Conflict, ReasonCodeFileAlreadyExists, CategoryResourceLifecycle, "file already exists"}
 	case isNameTooLong(err):
 		return fsClass{BadRequest, ReasonCodeFilenameTooLong, CategoryValidation, "file name is too long"}
-	case errors.Is(err, fs.ErrInvalid) || errors.Is(err, ErrNilResource) || isInvalidRequest(err):
+	case errors.Is(err, fs.ErrInvalid) || errors.Is(err, filepath.ErrBadPattern) ||
+		errors.Is(err, ErrNilResource) || isInvalidRequest(err):
 		return fsClass{BadRequest, ReasonCodeInvalidRequest, CategoryValidation, "invalid file system request"}
 	case isStorageFull(err):
 		return fsClass{InsufficientStorage, ReasonCodeStorageQuotaExceeded, CategorySystem, "insufficient storage"}
