@@ -16,13 +16,13 @@ reorganises files internally is not marked as breaking.
 <details>
 <summary><strong>Version index</strong></summary>
 
-- **v1.0.x** — [v1.0.62](#v1062---2026-12-12), [v1.0.61](#v1061---2026-12-11), [v1.0.60](#v1060---2026-12-10), [v1.0.59](#v1059---2026-12-08), [v1.0.58](#v1058---2026-11-22)
+- **v1.0.x** — [v1.0.63](#v1063---2026-12-26), [v1.0.62](#v1062---2026-12-12), [v1.0.61](#v1061---2026-12-11), [v1.0.60](#v1060---2026-12-10), [v1.0.59](#v1059---2026-12-08), [v1.0.58](#v1058---2026-11-22)
 - **v0.1.x** — [v0.1.56](#v0156---2026-10-21), [v0.1.55](#v0155---2026-10-16), [v0.1.54](#v0154---2026-10-14), [v0.1.53](#v0153---2026-10-05), [v0.1.52](#v0152---2026-10-05), [v0.1.51](#v0151---2026-10-04), [v0.1.50](#v0150---2026-10-03), [v0.1.49](#v0149---2026-10-02), [v0.1.48](#v0148---2026-10-01), [v0.1.47](#v0147---2026-09-29), [v0.1.46](#v0146---2026-09-19), [v0.1.45](#v0145---2026-09-18), [v0.1.44](#v0144---2026-09-07), [v0.1.43](#v0143---2026-09-06), [v0.1.42](#v0142---2026-09-05), [v0.1.41](#v0141---2026-09-02), [v0.1.40](#v0140---2026-09-01), [v0.1.39](#v0139---2026-08-31), [v0.1.38](#v0138---2026-08-31), [v0.1.37](#v0137---2026-08-22), [v0.1.36](#v0136---2026-08-19), [v0.1.35](#v0135---2026-08-19), [v0.1.34](#v0134---2026-08-16), [v0.1.33](#v0133---2026-08-15), [v0.1.32](#v0132---2026-08-14), [v0.1.31](#v0131---2026-08-12), [v0.1.30](#v0130---2026-08-10), [v0.1.29](#v0129---2026-08-09), [v0.1.28](#v0128---2026-07-27), [v0.1.27](#v0127---2026-07-25), [v0.1.26](#v0126---2026-07-24), [v0.1.25](#v0125---2026-07-22), [v0.1.24](#v0124---2026-06-14), [v0.1.23](#v0123---2026-05-29), [v0.1.22](#v0122---2026-05-29), [v0.1.21](#v0121---2026-05-29), [v0.1.20](#v0120---2026-05-27), [v0.1.19](#v0119---2026-05-24), [v0.1.18](#v0118---2026-05-02), [v0.1.17](#v0117---2026-04-18), [v0.1.16](#v0116---2026-04-18), [v0.1.15](#v0115---2026-04-16), [v0.1.14](#v0114---2026-04-15), [v0.1.13-rc.1](#v0113-rc1---2026-04-15), [v0.1.12](#v0112---2026-04-12), [v0.1.12-rc.2](#v0112-rc2---2026-04-12), [v0.1.12-rc.1](#v0112-rc1---2026-04-12), [v0.1.11](#v0111---2026-04-11), [v0.1.10](#v0110---2026-04-05), [v0.1.9](#v019---2026-04-05), [v0.1.8](#v018---2026-04-05), [v0.1.7](#v017---2026-04-05), [v0.1.6](#v016---2026-04-04), [v0.1.5](#v015---2026-04-03), [v0.1.4](#v014---2026-04-03), [v0.1.2](#v012---2026-04-02), [v0.1.1](#v011---2026-03-30), [v0.1.0](#v010---2026-03-09)
 - **v0.0.x** — [v0.0.9](#v009---2026-03-08), [v0.0.8](#v008---2026-03-06), [v0.0.7](#v007---2026-03-04), [v0.0.6](#v006---2026-03-02), [v0.0.5](#v005---2026-03-02), [v0.0.5-beta.1](#v005-beta1---2026-02-28), [v0.0.4](#v004---2026-02-28), [v0.0.4-beta.1](#v004-beta1---2026-02-26), [v0.0.3](#v003---2026-02-26), [v0.0.2](#v002---2026-02-20), [v0.0.1](#v001---2026-01-29)
 
 </details>
 
-## [Unreleased]
+## [v1.0.63] - 2026-12-26
 
 ### Added
 
@@ -32,6 +32,9 @@ reorganises files internally is not marked as breaking.
   A `false` predicate or an empty derived value is a failed response with the status of its cause.
 - Added `Unwrap` on the response, so `errors.Is` and `errors.As` work on it and on `*R`. A response nested as
   another one's error keeps applying its own scrubber.
+- Added documentation for `replify.FS`: an API reference (`docs/api/filex.md`), a design note
+  (`docs/design/filex.md`), a guide with real-world programs (`docs/guides/filex.md`), a README section, and
+  runnable examples `examples/68_fs_quickstart` to `examples/82_fs_http_service`.
 
 ### Changed
 
@@ -40,15 +43,18 @@ Behavior changes in `pkg/sysx`; check callers that relied on the old results.
 - `Move` falls back to copy-and-delete only when source and destination are on different devices. Other
   rename errors are returned, so it no longer merges into a non-empty directory or leaves a copy behind
   after a permission error.
-- `CopyFile` gives a new destination the source's permission bits instead of `0644`, keeps the mode of an
-  existing destination, and reports the close error.
+- **Breaking:** `CopyFile` gives a new destination the source's permission bits (subject to the umask)
+  instead of `0644`; it still keeps the mode of an existing destination, and now reports the close error.
+  Affects callers that relied on copies being readable as `0644`, for example of a `0600` source. Call
+  `os.Chmod` on the destination if you need that mode.
 - `CopyDir` fails for a destination inside the source, for a link that points outside the source
   (`fs.ErrInvalid`), and for a different link already present in the destination (`fs.ErrExist`).
 - `AtomicWriteBytes` keeps the mode of an existing file instead of setting `0644`, and syncs the file and
   (on Unix) its directory, which makes each write slower. `SafeFileWriter.Overwrite` applies the mode set
   with `WithPerm`.
-- `Resource.Close` no longer deletes a file adopted with `FromFile` or `FromPath` unless
-  `WithRemoveOnClose(true)` was called.
+- **Breaking:** `Resource.Close` no longer deletes a file adopted with `FromFile` or `FromPath` by default.
+  Affects callers that relied on `Close` to clean the file up. Call `WithRemoveOnClose(true)` to keep the old
+  behavior.
 - `RemoveFileIfExist` and `RemoveDirIfExist` return permission and other errors instead of `nil`, and
   remove a dangling link.
 - `Tail` returns trailing blank lines the same way `ReadLines` does.
@@ -1235,6 +1241,7 @@ Behavior changes in `pkg/sysx`; check callers that relied on the old results.
   `pkg/encoding`, `pkg/hashy`, `pkg/match`, `pkg/msort`, `pkg/randn`, `pkg/ref` and
   `pkg/strutil`.
 
+[v1.0.63]: https://github.com/polarixa/replify/compare/v1.0.62...v1.0.63
 [v1.0.62]: https://github.com/polarixa/replify/compare/v1.0.61...v1.0.62
 [v1.0.61]: https://github.com/polarixa/replify/compare/v1.0.60...v1.0.61
 [v1.0.60]: https://github.com/polarixa/replify/compare/v1.0.59...v1.0.60
