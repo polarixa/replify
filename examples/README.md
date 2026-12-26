@@ -76,6 +76,21 @@ Runnable programs showing the public `replify` API. Each one is self-contained
 | 65  | gzip_options_pooling    | `Wrap` option, `Clone`, `Acquire` + `AutoRelease` under 200 concurrent requests (run with `-race`)                           | `go run -race ./examples/65_gzip_options_pooling`    |
 | 66  | gzip_middleware         | gzip behind `Logger` + `Recovery`; a panic yields the plain 500 response                                                     | `go run ./examples/66_gzip_middleware`               |
 | 67  | gzip_sse_not_compressed | Limitation: `WithGzip` does not affect an SSE stream                                                                         | `go run ./examples/67_gzip_sse_not_compressed`       |
+| 68  | fs_quickstart           | `replify.FS` write and read, 404 for a missing file, `errors.Is`, `ReplyPtr`                                                 | `go run ./examples/68_fs_quickstart`                 |
+| 69  | fs_checks               | Predicates: a `false` answer is 400, 403, 404 or 409                                                                         | `go run ./examples/69_fs_checks`                     |
+| 70  | fs_metadata             | Size, mode, time, MD5, SHA-256, `HumanizeBytes`, `MimeFromName`                                                              | `go run ./examples/70_fs_metadata`                   |
+| 71  | fs_paths                | Path parts, `SplitPath`, `AbsPath`, working, home and temp directories                                                       | `go run ./examples/71_fs_paths`                      |
+| 72  | fs_reading              | Whole file, lines, head, tail, count, `StreamLines` stopping early, long lines                                               | `go run ./examples/72_fs_reading`                    |
+| 73  | fs_writing              | Replace, atomic replace, locked write, append, append with separator                                                         | `go run ./examples/73_fs_writing`                    |
+| 74  | fs_directories          | Create, list, clear and remove directories                                                                                   | `go run ./examples/74_fs_directories`                |
+| 75  | fs_copy_move            | Copy, move, truncate, touch, remove                                                                                          | `go run ./examples/75_fs_copy_move`                  |
+| 76  | fs_open_flags           | `OpenFile`, `AtomicOpenFile` and every `FileOpenFlags` constant                                                              | `go run ./examples/76_fs_open_flags`                 |
+| 77  | fs_safe_writer          | One `SafeFileWriter` shared by 50 goroutines, atomic overwrite                                                               | `go run -race ./examples/77_fs_safe_writer`          |
+| 78  | fs_temp_files           | Temporary files and their removal on `Close`                                                                                 | `go run ./examples/78_fs_temp_files`                 |
+| 79  | fs_resources            | `Resource` and `MemBlob`: from memory, handle and path; copy, drain, read                                                    | `go run ./examples/79_fs_resources`                  |
+| 80  | fs_resource_streaming   | `ResourceFromReader` spilling to disk, `ResourceFromTempFile`                                                                | `go run ./examples/80_fs_resource_streaming`         |
+| 81  | fs_errors               | Status, reason code, `errors.Is`/`As`, `ErrNilResource`, no paths in JSON                                                    | `go run ./examples/81_fs_errors`                     |
+| 82  | fs_http_service         | Upload and download over HTTP with `filepath.IsLocal`                                                                        | `go run ./examples/82_fs_http_service`               |
 
 Examples 39 to 42 and 58 to 67 share `examples/internal/exutil` (a development logger, a small SSE client parser and a raw-HTTP fetch helper for the gzip examples). It belongs to the
 examples, not to the replify API.
@@ -108,6 +123,12 @@ real-life pitfall: put the parsed body in `debug` (so keys can match), not a raw
   scrubber's own cycle detection is therefore not reachable through a wrapper. Reported, not fixed.
 - **SSE envelopes and `Slogging` are not run separately.** They use the same scrubbed paths as `JSON` and `String` (examples 56 and 51).
 - **Secrets inside a string are found only by regex.** A key cannot match inside `{"password":"x"}` kept as text (example 52).
+
+## File system examples: platform notes
+
+Examples 68 to 82 call every `replify.FS` method. They work only inside a temporary directory, apart from reading the
+process directories (example 71) and using the system temporary directory (example 78). The permission results in examples
+69 and 81 assume Linux or macOS and a user that is not root.
 
 ## Running everything
 

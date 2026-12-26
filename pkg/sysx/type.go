@@ -56,6 +56,9 @@ type SafeFileWriter struct {
 	mu   sync.Mutex
 	path string
 	perm os.FileMode
+	// permSet records that WithPerm was called, so Overwrite applies perm
+	// instead of keeping the mode of the existing file.
+	permSet bool
 }
 
 // ReadSeekCloser is the I/O contract every Resource payload must satisfy.
@@ -99,6 +102,10 @@ type Resource struct {
 	// removeOnClose indicates whether the Resource's content should be removed from disk when Close is called.
 	// It is applied by spillBuffer and TempFile and ignored by MemBlob.
 	removeOnClose bool
+
+	// removeSet records that WithRemoveOnClose was called. Files adopted with
+	// FromFile or FromPath are removed only when removal was requested.
+	removeSet bool
 }
 
 // MemBlob is an in-memory ReadSeekCloser backed by a byte slice. It is the

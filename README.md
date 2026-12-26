@@ -22,6 +22,7 @@
   - [Scrubbing sensitive data](#usage-scrubbing)
   - [Gzip compression](#usage-gzip)
   - [WorkerGroup / Pool: concurrent execution](#usage-workergroup)
+  - [File system operations (`replify.FS`)](#usage-filesystem)
 - [API / Configuration Reference](#api-reference)
 - [Best Practices](#best-practices)
 - [Architecture Notes](#architecture-notes)
@@ -2324,6 +2325,139 @@ func main() {
 - **Non-idempotent, exactly-once semantics:** `workergroup.CollectErrors` (the default for `RunWorkerGroup`/`RunWorkerPool`) keeps running remaining tasks after a failure; use `workergroup.WithErrorMode(workergroup.FirstError)` via the lower-level builders when a failure must stop everything.
 
 </details>
+
+</details>
+
+<a id="usage-filesystem"></a>
+
+<details>
+<summary><strong>Example: File system operations (<code>replify.FS</code>)</strong></summary>
+
+`replify.FS` exposes the file system helpers of `pkg/sysx`, so no extra import is needed. Every method returns
+its result and a non-nil response; test it with `IsError()` and call `ReplyPtr()` where you need a
+`*replify.R`. The namespace is stateless and safe for concurrent use. It needs Go 1.24+.
+
+**Quickstart**
+
+```go
+package main
+
+import (
+    "fmt"
+    "log"
+
+    "github.com/polarixa/replify"
+)
+
+func main() {
+    if _, w := replify.FS.WriteString("greeting.txt", "hello\n"); w.IsError() {
+        log.Fatal(w)
+    }
+    content, w := replify.FS.ReadString("greeting.txt")
+    if w.IsError() {
+        log.Fatal(w)
+    }
+    fmt.Print(content)
+
+    _, w = replify.FS.ReadString("missing.txt")
+    fmt.Println(w.StatusCode(), w.Message()) // 404 ReadString: file not found
+}
+```
+
+**In a service**
+
+```go
+func handler(w http.ResponseWriter, req *http.Request) {
+    name := req.URL.Query().Get("name")
+    if !filepath.IsLocal(name) { // FS does not confine paths
+        replify.New().WithHeader(replify.BadRequest).WithMessage("invalid name").WriteJSON(w)
+        return
+    }
+
+    content, res := replify.FS.ReadString(filepath.Join("/srv/data", name))
+    if res.IsError() {
+        var pathErr *fs.PathError
+        if errors.Is(res, fs.ErrPermission) && errors.As(res, &pathErr) {
+            log.Printf("permission denied: %s", pathErr.Path) // server side only
+        }
+        res.WriteJSON(w) // 403, 404, ... without the path
+        return
+    }
+    replify.New().WithHeader(replify.OK).WithBody(content).WriteJSON(w)
+}
+
+func report() error {
+    if _, w := replify.FS.CreateDirs(0o700, "private"); w.IsError() {
+        return w // errors.Is and errors.As work on it
+    }
+    writer, _ := replify.FS.NewSafeFileWriter("private/token")
+    if _, w := replify.FS.SafeWriterOverwrite(writer.WithPerm(0o600), []byte("secret")); w.IsError() {
+        return w
+    }
+    // Stream large files instead of loading them.
+    _, w := replify.FS.StreamLines("app.log", func(line string) error {
+        fmt.Println(line)
+        return nil
+    })
+    if w.IsError() {
+        return w
+    }
+    resource, _ := replify.FS.NewResource()
+    if _, w := replify.FS.ResourceFromPath(resource, "app.log", false); w.IsError() {
+        return w
+    }
+    defer resource.Close() // keeps app.log
+    _, w = replify.FS.ResourceCopyTo(resource, os.Stdout)
+    if w.IsError() {
+        return w
+    }
+    return nil
+}
+```
+
+| Error                               | Status | Reason code              |
+| ----------------------------------- | ------ | ------------------------ |
+| Permission denied                   | 403    | `PERMISSION_DENIED`      |
+| Read-only file system or media      | 403    | `OPERATION_FORBIDDEN`    |
+| Does not exist                      | 404    | `FILE_NOT_FOUND`         |
+| Already exists                      | 409    | `FILE_ALREADY_EXISTS`    |
+| Directory not empty                 | 409    | `RESOURCE_CONFLICT`      |
+| Busy, sharing or lock violation     | 423    | `RESOURCE_LOCKED`        |
+| Name too long                       | 400    | `FILENAME_TOO_LONG`      |
+| Invalid argument or wrong file type | 400    | `INVALID_REQUEST`        |
+| Disk full or quota exceeded         | 507    | `STORAGE_QUOTA_EXCEEDED` |
+| Too many open files                 | 503    | `STORAGE_UNAVAILABLE`    |
+| Anything else                       | 500    | `INTERNAL_ERROR`         |
+
+- **The response type** is unexported, so keep it with `:=`. To declare it in your own signature or struct,
+  use `w.ReplyPtr()`, which gives a `*replify.R`.
+- **Paths stay on the server.** The serialized message and issue are fixed texts. `errors.Is(w, ...)`,
+  and `errors.As(w, ...)` give server code the original error; get the path with an `*fs.PathError` or
+  `*os.LinkError` and do not send it to clients. `w.Cause()` and `w.Error()` return only the root cause, such
+  as `permission denied`.
+- **No confinement.** No method restricts paths to a base directory. Validate untrusted names
+  (`filepath.IsLocal`) or use `os.Root`.
+- **Permissive defaults.** Most writes create files with `0644` and `CreateDir` uses `0755`, before the umask.
+  `WriteLines` and `Touch` use `0666`, temporary files `0600`, and `AtomicWriteBytes` sets exactly `0644`
+  whatever the umask.
+- **Destructive.** `RemoveDir`, `RemoveDirIfExist` and `ClearDir` are recursive; the `Write*` methods,
+  `CopyFile`, `CopyDir`, `TruncateFile` and `Move` replace existing data.
+- **Memory.** `ReadBytes`, `ReadString`, `ReadLines`, `ResourceReadAll` and `ResourceReadAllBytes` load the
+  whole content (`Tail` holds the requested lines). Stream with `StreamLines`, `OpenFile`,
+  `ResourceCopyTo`, `ResourceFromReader` or `AppendOrCopyFrom`.
+- **A `false` or empty answer is a failed response.** `FileExists` on a missing path is 404, on a
+  forbidden one 403; `IsDir` on a file is 400; `IsDirEmpty` on a non-empty directory is 409; `Ext` of a
+  path without an extension is 400. Use the returned value for the answer and the response for the reason.
+  The answer can still be stale, so perform an operation and check its response instead of testing first.
+- **Cost.** Every call builds a response with its `meta` (request ID, timestamp), which is small next to file
+  I/O but not next to a path helper. In hot loops, use `path/filepath` for those.
+- **Watch out.** `ReadLines`, `Head` and `StreamLines` fail on a line over 64 KiB. `ResourceFromPath` with
+  `autoClose` set to `true` leaves content that cannot be read. `Tail` with `n <= 0` does not report a missing
+  file. Calling `AtomicOpenFile` again for a file you hold with a write lock deadlocks.
+
+**More:** [guide](docs/guides/filex.md) · [API reference](docs/api/filex.md) (all methods, errors, permissions) ·
+[design](docs/design/filex.md) · runnable programs `examples/68_fs_quickstart` to `examples/82_fs_http_service`,
+for example `go run ./examples/68_fs_quickstart`.
 
 </details>
 

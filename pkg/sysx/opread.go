@@ -5,6 +5,7 @@ import (
 	"bytes"
 	"io"
 	"os"
+	"strings"
 )
 
 // Head reads the first n lines of the file at path and returns them as a
@@ -105,7 +106,7 @@ func Tail(path string, n int) ([]string, error) {
 		}
 
 		chunk := make([]byte, chunkSize)
-		_, err = f.Read(chunk)
+		_, err = io.ReadFull(f, chunk)
 		if err != nil {
 			return nil, err
 		}
@@ -114,7 +115,15 @@ func Tail(path string, n int) ([]string, error) {
 		lineCount = bytes.Count(buf, []byte{'\n'})
 	}
 
-	allLines := splitLines(string(buf))
+	if len(buf) == 0 {
+		return nil, nil
+	}
+	// Split like ReadLines: one final newline ends the last line, and any
+	// further blank lines are lines of their own.
+	allLines := strings.Split(strings.TrimSuffix(string(buf), "\n"), "\n")
+	for i, line := range allLines {
+		allLines[i] = strings.TrimSuffix(line, "\r")
+	}
 	if len(allLines) <= n {
 		return allLines, nil
 	}

@@ -6,12 +6,12 @@
 
 The `sysx` package eliminates the boilerplate of writing low-level system queries from scratch. It addresses common pain points like:
 
-- **OS / Architecture detection** – know at runtime whether you are on Linux, macOS, Windows, 64-bit, or ARM
-- **Runtime introspection** – read hostname, PID, UID, GID, number of CPUs, goroutine count, Go version, and memory stats in a single call
-- **Environment management** – read, write, and parse environment variables with typed helpers (int, bool, slice) and sensible fallbacks
-- **Process utilities** – check whether a PID is alive, send signals, look up processes by PID
-- **Command execution** – a builder API plus convenience functions supporting timeout, working-directory override, environment injection, real-time streaming, async launch, and shell-style pipelines
-- **File system helpers** – existence checks, type checks, permission checks, size queries, directory lookups, read/write helpers, atomic writes, and concurrency-safe writers
+- **OS / Architecture detection** : know at runtime whether you are on Linux, macOS, Windows, 64-bit, or ARM
+- **Runtime introspection** : read hostname, PID, UID, GID, number of CPUs, goroutine count, Go version, and memory stats in a single call
+- **Environment management** : read, write, and parse environment variables with typed helpers (int, bool, slice) and sensible fallbacks
+- **Process utilities** : check whether a PID is alive, send signals, look up processes by PID
+- **Command execution** : a builder API plus convenience functions supporting timeout, working-directory override, environment injection, real-time streaming, async launch, and shell-style pipelines
+- **File system helpers** : existence checks, type checks, permission checks, size queries, directory lookups, read/write helpers, atomic writes, and concurrency-safe writers
 
 **Problem Solved:** Querying the operating system involves a patchwork of `os`, `os/exec`, `runtime`, `syscall`, and `os/user` calls scattered across many packages. `sysx` unifies these into a single, coherent API with uniform error handling and well-documented behavior.
 
@@ -211,6 +211,21 @@ sysx.ExecPipeline(commands ...[]string) (string, error)
 ```
 
 ### File System Utilities (`file.go`)
+
+#### Permissions, paths and destructive operations
+
+- **Default modes are permissive.** New files are created with `0644` and new directories with `0755`
+  (before the umask), so other local users can read them. For secrets, use
+  `NewSafeFileWriter(path).WithPerm(0o600)` and `CreateDirs(0o700, path)`.
+- **Paths are not confined.** No function restricts a path to a base directory: `..`, absolute paths
+  and symbolic links are followed. `CreateSubDirs(perm, base, "../x")` creates a sibling of `base`.
+  Validate untrusted names first (for example with `filepath.IsLocal`), or use `os.Root` (Go 1.24),
+  which refuses to leave its directory.
+- **Destructive operations.** `RemoveDir`, `RemoveDirIfExist`, `ClearDir` and `SafeRemoveAll` are
+  recursive. `WriteBytes`, `WriteString`, `WriteLines`, `CopyFile` and `TruncateFile` replace content,
+  and `Move` replaces a destination file.
+- **Adopted files.** `Resource.Close` keeps a file adopted with `FromFile` or `FromPath` unless
+  `WithRemoveOnClose(true)` was called.
 
 #### Existence and Type Checks
 

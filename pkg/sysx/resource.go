@@ -265,6 +265,7 @@ func (r *Resource) WithTempDir(dir string) *Resource {
 // The receiver, enabling method chaining.
 func (r *Resource) WithRemoveOnClose(remove bool) *Resource {
 	r.removeOnClose = remove
+	r.removeSet = true
 	return r
 }
 
@@ -303,8 +304,8 @@ func (r *Resource) FromString(s string) *Resource {
 
 // FromFile adopts an existing on-disk file as the Resource backing. The
 // file is rewound and stat-ed; Size and (when not yet set) Name are
-// populated from the file's metadata. Whether the file is unlinked on
-// Close is controlled by WithRemoveOnClose (defaults to true).
+// populated from the file's metadata. Close keeps the adopted file unless
+// WithRemoveOnClose(true) was called.
 //
 // FromFile is the only Resource loader that accepts a raw *os.File; this
 // is intentional, as sysx is the package's infrastructure layer.
@@ -332,7 +333,8 @@ func (r *Resource) FromFile(f *os.File) (*Resource, error) {
 		r.name = stat.Name()
 	}
 	r.size = stat.Size()
-	r.content = wrapTempFile(f, r.removeOnClose)
+	// The file belongs to the caller: remove it only on explicit request.
+	r.content = wrapTempFile(f, r.removeSet && r.removeOnClose)
 	r.fillMime()
 	return r, nil
 }
@@ -410,8 +412,8 @@ func (r *Resource) FromReader(src io.Reader) (*Resource, error) {
 
 // FromPath opens the file at path and installs it as the Resource backing.
 // The file is rewound and stat-ed; Size and (when not yet set) Name are
-// populated from the file's metadata. Whether the file is unlinked on
-// Close is controlled by WithRemoveOnClose (defaults to true).
+// populated from the file's metadata. Close keeps the adopted file unless
+// WithRemoveOnClose(true) was called.
 // The autoClose parameter controls whether the file should be closed
 // automatically after being adopted.
 //

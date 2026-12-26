@@ -2,12 +2,10 @@ package sysx
 
 import (
 	"errors"
-	"fmt"
 	"io"
 	"io/fs"
 	"os"
 	"path/filepath"
-	"strings"
 
 	"github.com/polarixa/replify/pkg/strutil"
 )
@@ -221,6 +219,11 @@ func ListDirDirs(path string) ([]string, error) {
 // Existing files in the destination are overwritten. Symbolic links within
 // the source are replicated at the destination (not followed).
 //
+// CopyDir fails when dst is src or lies inside it, when a link in src points
+// outside src (the error matches fs.ErrInvalid), and when the destination
+// already holds a different link where an entry would be written (the error
+// matches fs.ErrExist). Entries copied before a failure are not removed.
+//
 // Parameters:
 //   - `src`: the source directory path.
 //   - `dst`: the destination directory path.
@@ -235,68 +238,7 @@ func ListDirDirs(path string) ([]string, error) {
 //	    log.Fatal(err)
 //	}
 func CopyDir(src, dst string) error {
-	fi, err := os.Stat(src)
-	if err != nil {
-		return err
-	}
-	if !fi.IsDir() {
-		return &os.PathError{Op: "CopyDir", Path: src, Err: os.ErrInvalid}
-	}
-
-	if err := os.MkdirAll(dst, fi.Mode()); err != nil {
-		return err
-	}
-
-	entries, err := os.ReadDir(src)
-	if err != nil {
-		return err
-	}
-
-	for _, entry := range entries {
-		srcPath := filepath.Join(src, entry.Name())
-		dstPath := filepath.Join(dst, entry.Name())
-
-		if entry.IsDir() {
-			if err := CopyDir(srcPath, dstPath); err != nil {
-				return err
-			}
-		} else if entry.Type()&os.ModeSymlink != 0 {
-			link, err := os.Readlink(srcPath)
-			if err != nil {
-				return err
-			}
-			// On Windows, symlink creation requires elevated privileges or
-			// Developer Mode. Fall back to copying the target as a regular
-			// file so the operation succeeds without requiring special access.
-			if symlinkErr := os.Symlink(link, dstPath); symlinkErr != nil {
-				// Resolve the link relative to the source directory.
-				target := link
-				if !filepath.IsAbs(target) {
-					target = filepath.Join(filepath.Dir(srcPath), link)
-				}
-				// Security fix (CWE-22): Ensure the resolved symlink target
-				// stays within the source directory tree. Without this check
-				// an attacker-controlled symlink (e.g. ../../../etc/passwd)
-				// would cause CopyDir to read arbitrary files on the host.
-				cleanTarget := filepath.Clean(target)
-				cleanSrc := filepath.Clean(src)
-				prefix := cleanSrc + string(filepath.Separator)
-				if cleanTarget != cleanSrc &&
-					!strings.HasPrefix(cleanTarget, prefix) {
-					return fmt.Errorf("sysx: CopyDir: symlink %q target %q escapes source directory %q",
-						srcPath, cleanTarget, cleanSrc)
-				}
-				if err := CopyFile(target, dstPath); err != nil {
-					return err
-				}
-			}
-		} else {
-			if err := CopyFile(srcPath, dstPath); err != nil {
-				return err
-			}
-		}
-	}
-	return nil
+	return copyDir(src, dst, false)
 }
 
 // ClearDir removes all files and subdirectories from the directory at path,
@@ -399,8 +341,26 @@ func IsSafeDirEmpty(path string) bool {
 //	    log.Fatal(err)
 //	}
 func RemoveDirIfExist(path string) error {
-	if DirExists(path) {
-		return os.RemoveAll(path)
+	info, err := os.Lstat(path)
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil
 	}
-	return nil
+	if err != nil {
+		return err
+	}
+	if info.Mode()&os.ModeSymlink != 0 {
+		// Remove a link to a directory, or a dangling link; never its target.
+		target, err := os.Stat(path)
+		if err == nil && !target.IsDir() {
+			return nil
+		}
+		if err != nil && !errors.Is(err, fs.ErrNotExist) {
+			return err
+		}
+		return RemoveFileIfExist(path)
+	}
+	if !info.IsDir() {
+		return nil
+	}
+	return os.RemoveAll(path)
 }

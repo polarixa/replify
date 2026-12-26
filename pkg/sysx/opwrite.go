@@ -2,8 +2,10 @@ package sysx
 
 import (
 	"bufio"
+	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"sync"
@@ -28,8 +30,10 @@ func NewSafeFileWriter(path string) *SafeFileWriter {
 	return &SafeFileWriter{path: path, perm: 0o644}
 }
 
-// WithPerm overrides the file permission used when creating the file.
-// The default is 0644.
+// WithPerm overrides the file permission. The default is 0644. WriteBytes and
+// WriteString apply it (subject to the umask) only when they create the file;
+// Overwrite applies it exactly, also to an existing file. Without WithPerm,
+// Overwrite keeps the mode of the existing file.
 //
 // Parameters:
 //   - `perm`: the os.FileMode to apply on file creation.
@@ -39,6 +43,7 @@ func NewSafeFileWriter(path string) *SafeFileWriter {
 //	The receiver, enabling method chaining.
 func (w *SafeFileWriter) WithPerm(perm os.FileMode) *SafeFileWriter {
 	w.perm = perm
+	w.permSet = true
 	return w
 }
 
@@ -55,13 +60,7 @@ func (w *SafeFileWriter) WithPerm(perm os.FileMode) *SafeFileWriter {
 func (w *SafeFileWriter) WriteBytes(data []byte) error {
 	w.mu.Lock()
 	defer w.mu.Unlock()
-	f, err := os.OpenFile(w.path, os.O_APPEND|os.O_CREATE|os.O_WRONLY, w.perm)
-	if err != nil {
-		return err
-	}
-	defer f.Close()
-	_, err = f.Write(data)
-	return err
+	return appendFile(w.path, data, w.perm)
 }
 
 // WriteString appends s to the file, creating it if it does not exist.
@@ -90,7 +89,7 @@ func (w *SafeFileWriter) WriteString(s string) error {
 func (w *SafeFileWriter) Overwrite(data []byte) error {
 	w.mu.Lock()
 	defer w.mu.Unlock()
-	return AtomicWriteBytes(w.path, data)
+	return atomicWrite(w.path, data, w.perm, w.permSet)
 }
 
 // Path returns the file path targeted by this SafeFileWriter.
@@ -196,12 +195,17 @@ func WriteString(path string, content string) error {
 //	if err := sysx.WriteLines("/tmp/list.txt", []string{"alpha", "beta", "gamma"}); err != nil {
 //	    log.Fatal(err)
 //	}
-func WriteLines(path string, lines []string) error {
+func WriteLines(path string, lines []string) (err error) {
 	f, err := os.Create(path)
 	if err != nil {
 		return err
 	}
-	defer f.Close()
+	// A close error can be the first report of a failed write (quota, NFS).
+	defer func() {
+		if cerr := f.Close(); err == nil {
+			err = cerr
+		}
+	}()
 	w := bufio.NewWriter(f)
 	for _, line := range lines {
 		if _, err := fmt.Fprintln(w, line); err != nil {
@@ -225,9 +229,13 @@ func WriteLines(path string, lines []string) error {
 //     already exists; a remove-then-rename fallback is used. This sacrifices
 //     strict atomicity on those filesystems, but prevents the EEXIST failure.
 //
-// Security note (CWE-732): os.CreateTemp creates the staging file with mode
-// 0600 (owner-only). After the rename the final file is explicitly chmod'd to
-// 0644. Callers writing sensitive data should call os.Chmod afterward.
+// Permissions (CWE-732): an existing file keeps its permission bits and a new
+// file gets 0644. To create a file with sensitive content, use
+// NewSafeFileWriter(path).WithPerm(0o600).Overwrite(data).
+//
+// Durability: the file is synced before the rename, and on Unix the directory
+// is synced after it. A directory sync error is returned although the new
+// content is already in place.
 //
 // Parameters:
 //   - `path`: the destination file path; parent directories are created automatically.
@@ -243,10 +251,27 @@ func WriteLines(path string, lines []string) error {
 //	    log.Fatal(err)
 //	}
 func AtomicWriteBytes(path string, data []byte) error {
+	return atomicWrite(path, data, 0o644, false)
+}
+
+// atomicWrite implements AtomicWriteBytes. With forcePerm, the file ends up
+// with exactly perm; otherwise an existing file keeps its mode and perm is used
+// only for a new one. The mode is set on the temporary file, so the destination
+// is never visible with wider permissions.
+func atomicWrite(path string, data []byte, perm os.FileMode, forcePerm bool) error {
 	dir := filepath.Dir(path)
 	// Ensure the parent directory exists (idempotent, works on all OS).
 	if err := CreateDir(dir); err != nil {
 		return fmt.Errorf("sysx: AtomicWriteBytes: mkdir %q: %w", dir, err)
+	}
+	if !forcePerm {
+		info, err := os.Stat(path)
+		switch {
+		case err == nil:
+			perm = info.Mode().Perm()
+		case !errors.Is(err, fs.ErrNotExist):
+			return err
+		}
 	}
 	tmp, err := os.CreateTemp(dir, ".tmp_atomic_*")
 	if err != nil {
@@ -259,11 +284,17 @@ func AtomicWriteBytes(path string, data []byte) error {
 			os.Remove(tmpPath)
 		}
 	}()
-	if _, err := tmp.Write(data); err != nil {
-		tmp.Close()
-		return err
+	_, err = tmp.Write(data)
+	if err == nil {
+		err = os.Chmod(tmpPath, perm.Perm())
 	}
-	if err := tmp.Close(); err != nil {
+	if err == nil {
+		err = tmp.Sync()
+	}
+	if cerr := tmp.Close(); err == nil {
+		err = cerr
+	}
+	if err != nil {
 		return err
 	}
 	// renameReplace is OS-specific:
@@ -273,24 +304,19 @@ func AtomicWriteBytes(path string, data []byte) error {
 	if err := renameReplace(tmpPath, path); err != nil {
 		// Last-resort fallback for non-POSIX filesystems (exFAT, FAT32,
 		// some SMB mounts) where even renameReplace may fail with EEXIST.
-		if os.IsExist(err) {
-			if delErr := os.Remove(path); delErr != nil && !os.IsNotExist(delErr) {
-				return fmt.Errorf("sysx: AtomicWriteBytes: remove existing %q: %w", path, delErr)
-			}
-			if err = os.Rename(tmpPath, path); err != nil {
-				return err
-			}
-		} else {
+		if !os.IsExist(err) {
+			return err
+		}
+		if delErr := os.Remove(path); delErr != nil && !os.IsNotExist(delErr) {
+			return fmt.Errorf("sysx: AtomicWriteBytes: remove existing %q: %w", path, delErr)
+		}
+		if err = os.Rename(tmpPath, path); err != nil {
 			return err
 		}
 	}
 	renamed = true
-	// Security fix (CWE-732): os.CreateTemp creates with 0600; set 0644 so
-	// group/other read access is predictable after the rename.
-	if err := os.Chmod(path, 0o644); err != nil {
-		return err
-	}
-	return nil
+	// Persist the directory entry, so the rename survives a crash.
+	return syncDir(dir)
 }
 
 // AppendBytes appends data to the file at path, creating it with permission
@@ -310,12 +336,20 @@ func AtomicWriteBytes(path string, data []byte) error {
 //	    log.Fatal(err)
 //	}
 func AppendBytes(path string, data []byte) error {
-	f, err := os.OpenFile(path, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o644)
+	return appendFile(path, data, 0o644)
+}
+
+// appendFile appends data to path, creating it with perm. It reports the close
+// error, which can be the first sign of a failed write.
+func appendFile(path string, data []byte, perm os.FileMode) error {
+	f, err := os.OpenFile(path, os.O_APPEND|os.O_CREATE|os.O_WRONLY, perm)
 	if err != nil {
 		return err
 	}
-	defer f.Close()
 	_, err = f.Write(data)
+	if cerr := f.Close(); err == nil {
+		err = cerr
+	}
 	return err
 }
 
