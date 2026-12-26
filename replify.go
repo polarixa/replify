@@ -116,6 +116,23 @@ func (w *wrapper) Cause() error {
 	return cause
 }
 
+// Unwrap returns the error recorded on the [wrapper], so that errors.Is and
+// errors.As can inspect the error chain of a response:
+//
+//	errors.Is(r, fs.ErrNotExist)
+//
+// It returns nil when no error is recorded. The error is not scrubbed; do not
+// send its text to a client.
+//
+// Returns:
+//   - The recorded error, or nil.
+func (w *wrapper) Unwrap() error {
+	if !w.Available() {
+		return nil
+	}
+	return w.errors
+}
+
 // StatusCode retrieves the HTTP status code associated with the [wrapper] instance.
 //
 // This function returns the `statusCode` field of the [wrapper], which represents

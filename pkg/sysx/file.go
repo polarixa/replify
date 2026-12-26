@@ -287,7 +287,7 @@ func IsBinary(path string) (bool, error) {
 		return false, err
 	}
 
-	for i := 0; i < n; i++ {
+	for i := range n {
 		if buf[i] == 0 {
 			return true, nil
 		}

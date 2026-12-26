@@ -24,6 +24,15 @@ reorganises files internally is not marked as breaking.
 
 ## [Unreleased]
 
+### Added
+
+- Added `replify.FS`, the file system operations of `pkg/sysx` as methods that return their result and a
+  non-nil response (call `ReplyPtr()` for a `*R`), with one error classification (status, reason code and category). Serialized responses hold
+  fixed texts, never file system paths. The file-backed types, open flags and media types are re-exported.
+  A `false` predicate or an empty derived value is a failed response with the status of its cause.
+- Added `Unwrap` on the response, so `errors.Is` and `errors.As` work on it and on `*R`. A response nested as
+  another one's error keeps applying its own scrubber.
+
 ### Changed
 
 Behavior changes in `pkg/sysx`; check callers that relied on the old results.

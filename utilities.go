@@ -1163,6 +1163,11 @@ func assembleContentDisposition(filename string) (string, error) {
 // work correctly against any error chain built by this package.
 func rootCause(err error) error {
 	for {
+		// A nested response is a boundary: its Error method applies its own
+		// scrubber, which unwrapping it would bypass.
+		if _, ok := err.(interface{ activeScrubber() *Scrubber }); ok {
+			return err
+		}
 		next := errors.Unwrap(err)
 		if next == nil {
 			return err
