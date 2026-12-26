@@ -62,18 +62,37 @@ func AtomicOpenFile(path string, flags FileOpenFlags, perm os.FileMode) (*os.Fil
 	mu.Lock()
 	defer mu.Unlock()
 
+	// Determine mode: RO uses shared, anything else uses exclusive
+	isWrite := (int(flags) & (os.O_WRONLY | os.O_RDWR)) != 0
+	truncate := isWrite && int(flags)&os.O_TRUNC != 0
+	openFlags := int(flags)
+	if truncate {
+		// Truncating while opening would destroy data another holder of the
+		// lock is using, so it is done after the lock is taken.
+		openFlags = lockedOpenFlags(openFlags)
+	}
+
 	// 2. Open the file
-	f, err := os.OpenFile(path, int(flags), perm)
+	f, err := os.OpenFile(path, openFlags, perm)
 	if err != nil {
 		return nil, err
 	}
 
 	// 3. Advisory locking
-	// Determine mode: RO uses shared, anything else uses exclusive
-	isWrite := (int(flags) & (os.O_WRONLY | os.O_RDWR)) != 0
 	if err := lockFile(f, isWrite); err != nil {
 		f.Close()
 		return nil, fmt.Errorf("sysx: failed to acquire advisory lock on %s: %w", path, err)
+	}
+
+	if truncate {
+		info, err := f.Stat()
+		if err == nil && info.Mode().IsRegular() {
+			err = f.Truncate(0)
+		}
+		if err != nil {
+			f.Close()
+			return nil, err
+		}
 	}
 
 	return f, nil

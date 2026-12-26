@@ -195,6 +195,16 @@
 //	sysx.PingHost(host)                              // TCP probe to port 80, 5s timeout
 //	sysx.CheckTCPConn(host, port, timeout)     // TCP connect with explicit timeout
 //
+// # Permissions and paths
+//
+// New files are created with mode 0644 and new directories with 0755 (before
+// the umask). For sensitive data choose a narrower mode, for example with
+// NewSafeFileWriter(path).WithPerm(0o600).
+//
+// No function confines a path to a base directory: "..", absolute paths and
+// symbolic links are followed. Validate untrusted names (filepath.IsLocal) or
+// use os.Root, which refuses to leave its directory.
+//
 // # Resource: storage-agnostic exports
 //
 // Resource is the envelope every data-exporting workflow (reports, dumps,

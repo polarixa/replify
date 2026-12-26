@@ -1,12 +1,13 @@
 package sysx
 
 import (
-	"bufio"
 	"crypto/md5"
 	"crypto/sha256"
 	"encoding/hex"
+	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"os"
 	"os/user"
 	"path/filepath"
@@ -472,12 +473,13 @@ func MustWorkingDir() string {
 	return wd
 }
 
-// Move renames (moves) src to dst. If dst already exists, it is overwritten.
+// Move renames (moves) src to dst. An existing destination file is replaced; a
+// non-empty destination directory is not merged and makes Move fail.
 //
-// Move is more robust than os.Rename: it attempts an atomic rename first,
-// but if that fails because src and dst are on different logical devices
-// (cross-device link error), it falls back to a manual copy-and-delete
-// strategy.
+// Move attempts an atomic rename first. Only when src and dst are on different
+// devices does it fall back to copy-and-delete, which is not atomic: if the
+// source cannot be removed afterwards, the copy stays and the error is returned.
+// Any other rename error is returned unchanged.
 //
 // Parameters:
 //   - `src`: the source file or directory path.
@@ -497,18 +499,12 @@ func Move(src, dst string) error {
 	if err == nil {
 		return nil
 	}
-
-	// Fallback for cross-device rename
-	if IsDir(src) {
-		if err := CopyDir(src, dst); err != nil {
-			return err
-		}
-	} else {
-		if err := CopyFile(src, dst); err != nil {
-			return err
-		}
+	// Only a move between devices can be completed by copying. Every other
+	// failure (permission, non-empty destination, ...) is returned as is.
+	if !isCrossDevice(err) {
+		return err
 	}
-	return os.RemoveAll(src)
+	return moveAcrossDevices(src, dst)
 }
 
 // Touch creates the file at path if it does not exist, or updates its access
@@ -603,9 +599,10 @@ func FileSHA256(path string) (string, error) {
 }
 
 // CopyFile copies the contents of the file at src to a new or truncated file
-// at dst. The destination file is created with permission 0644 if it does not
-// exist, or truncated if it does. The copy is performed using io.Copy with a
-// buffered writer for efficiency.
+// at dst. A new destination gets the permission bits of src (subject to the
+// umask); an existing destination keeps its own. Copying a file onto itself,
+// directly or through a link, is rejected and leaves the file untouched.
+// The content is streamed, not loaded into memory.
 //
 // Parameters:
 //   - `src`: the source file path to read from.
@@ -622,21 +619,7 @@ func FileSHA256(path string) (string, error) {
 //	    log.Fatal(err)
 //	}
 func CopyFile(src, dst string) error {
-	in, err := os.Open(src)
-	if err != nil {
-		return err
-	}
-	defer in.Close()
-	out, err := os.OpenFile(dst, os.O_WRONLY|os.O_CREATE|os.O_TRUNC, 0o644)
-	if err != nil {
-		return err
-	}
-	defer out.Close()
-	w := bufio.NewWriter(out)
-	if _, err := io.Copy(w, in); err != nil {
-		return err
-	}
-	return w.Flush()
+	return copyFile(src, dst, 0)
 }
 
 // TruncateFile truncates or extends the file at path to the given size in
@@ -676,8 +659,10 @@ func TruncateFile(path string, size int64) error {
 //	    log.Fatal(err)
 //	}
 func RemoveFileIfExist(path string) error {
-	if FileExists(path) {
-		return os.Remove(path)
+	// Remove first and inspect the error: checking existence beforehand would
+	// hide permission errors and race with other processes.
+	if err := os.Remove(path); err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return err
 	}
 	return nil
 }

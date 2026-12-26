@@ -24,7 +24,35 @@ reorganises files internally is not marked as breaking.
 
 ## [Unreleased]
 
-- No unreleased changes since `v1.0.62`.
+### Changed
+
+Behavior changes in `pkg/sysx`; check callers that relied on the old results.
+
+- `Move` falls back to copy-and-delete only when source and destination are on different devices. Other
+  rename errors are returned, so it no longer merges into a non-empty directory or leaves a copy behind
+  after a permission error.
+- `CopyFile` gives a new destination the source's permission bits instead of `0644`, keeps the mode of an
+  existing destination, and reports the close error.
+- `CopyDir` fails for a destination inside the source, for a link that points outside the source
+  (`fs.ErrInvalid`), and for a different link already present in the destination (`fs.ErrExist`).
+- `AtomicWriteBytes` keeps the mode of an existing file instead of setting `0644`, and syncs the file and
+  (on Unix) its directory, which makes each write slower. `SafeFileWriter.Overwrite` applies the mode set
+  with `WithPerm`.
+- `Resource.Close` no longer deletes a file adopted with `FromFile` or `FromPath` unless
+  `WithRemoveOnClose(true)` was called.
+- `RemoveFileIfExist` and `RemoveDirIfExist` return permission and other errors instead of `nil`, and
+  remove a dangling link.
+- `Tail` returns trailing blank lines the same way `ReadLines` does.
+
+### Fixed
+
+- `CopyFile` onto the same file, directly or through a link, emptied it.
+- `Move` and `CopyDir` into the source's own subdirectory recursed until the path was too long.
+- `CopyDir` wrote through links already present in the destination.
+- `AtomicOpenFile` truncated the file before taking the lock. On Windows, a truncating open with
+  `O_APPEND` now returns a handle without append mode.
+- `AppendBytes`, `SafeFileWriter.WriteBytes` and `WriteLines` ignored the close error.
+- `WriteBytesWithLocked` and `AtomicOpenFile` used different locks for different spellings of one path.
 
 ## [v1.0.62] - 2026-12-12
 

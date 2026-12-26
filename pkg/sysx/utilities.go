@@ -133,6 +133,11 @@ func windowsOSVersion() string {
 //
 //	A non-nil *sync.Mutex unique to the provided path.
 func getFileMutex(path string) *sync.Mutex {
+	// Key by absolute path so different spellings share one lock. Entries are
+	// never removed: the map grows with the number of distinct paths used.
+	if abs, err := filepath.Abs(path); err == nil {
+		path = abs
+	}
 	v, _ := fileMutexes.LoadOrStore(path, &sync.Mutex{})
 	mu, ok := v.(*sync.Mutex)
 	if !ok {
