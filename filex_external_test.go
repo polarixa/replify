@@ -41,7 +41,7 @@ func TestFS_ExternalCaller(t *testing.T) {
 	rec := httptest.NewRecorder()
 	w.WriteJSON(rec)
 	body := rec.Body.String()
-	if rec.Code != http.StatusNotFound || !strings.Contains(body, "FILE_NOT_FOUND") || strings.Contains(body, filepath.Base(dir)) {
+	if rec.Code != http.StatusNotFound || !strings.Contains(body, "FILE_NOT_FOUND") || strings.Contains(body, filepath.Base(filepath.Dir(dir))) {
 		t.Errorf("response %d: %s", rec.Code, body)
 	}
 	if _, err := os.Stat(path); err != nil {

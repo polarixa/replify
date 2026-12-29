@@ -37,7 +37,7 @@ func TestFS_Metadata(t *testing.T) {
 	}
 	_, w = FS.FilesEqual(p("a"), p("missing"))
 	wantFSFailure(t, w, 404, ReasonCodeFileNotFound, CategoryResourceLifecycle)
-	if strings.Contains(w.JSON(), filepath.Base(d)) {
+	if strings.Contains(w.JSON(), filepath.Base(filepath.Dir(d))) {
 		t.Errorf("serialized response exposes a path: %s", w.JSON())
 	}
 

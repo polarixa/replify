@@ -22,7 +22,7 @@ func TestFS_Locking(t *testing.T) {
 		t.Fatal("got a file while locked")
 	}
 	wantFSFailure(t, w, 423, ReasonCodeResourceLocked, CategoryConcurrencyIdempotency)
-	if strings.Contains(w.JSON(), filepath.Base(d)) {
+	if strings.Contains(w.JSON(), filepath.Base(filepath.Dir(d))) {
 		t.Errorf("serialized response exposes a path: %s", w.JSON())
 	}
 

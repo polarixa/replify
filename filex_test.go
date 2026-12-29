@@ -112,7 +112,7 @@ func TestFS_ErrorsAreInspectableButNotSerialized(t *testing.T) {
 	_, self := FS.CopyFile(filepath.Join(secret, "f"), filepath.Join(secret, "f"))
 	for _, resp := range []*wrapper{r, handler, reader, self} {
 		for _, out := range []string{resp.JSON(), resp.JSONPretty()} {
-			if strings.Contains(out, secret) || strings.Contains(out, filepath.Base(secret)) {
+			if strings.Contains(out, secret) || strings.Contains(out, filepath.Base(filepath.Dir(secret))) {
 				t.Errorf("serialized response exposes a path: %s", out)
 			}
 		}
