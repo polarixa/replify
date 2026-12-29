@@ -47,6 +47,8 @@ func classifyFS(err error) fsClass {
 	case errors.Is(err, fs.ErrInvalid) || errors.Is(err, filepath.ErrBadPattern) ||
 		errors.Is(err, ErrNilResource) || isInvalidRequest(err):
 		return fsClass{BadRequest, ReasonCodeInvalidRequest, CategoryValidation, "invalid file system request"}
+	case errors.Is(err, errors.ErrUnsupported):
+		return fsClass{NotImplemented, ReasonCodeNotImplemented, CategorySystem, "operation is not supported"}
 	case isStorageFull(err):
 		return fsClass{InsufficientStorage, ReasonCodeStorageQuotaExceeded, CategorySystem, "insufficient storage"}
 	case isTooManyOpenFiles(err):

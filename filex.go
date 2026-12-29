@@ -84,7 +84,8 @@ var ErrNilResource = sysx.ErrNilResource
 //   - On failure it has the status, reason code and category of the error, and
 //     the result holds whatever was produced before the failure.
 //   - A predicate that answers false, and a derived path or name that is empty
-//     where that is not meaningful, are failures too.
+//     where that is not meaningful, are failures too. The exception is
+//     [FileSystem.FilesEqual].
 //
 // Test for failure with w.IsError(), and call w.ReplyPtr() where a [*R] is
 // needed. errors.Is and errors.As work on the response: errors.Is(w,
