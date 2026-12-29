@@ -1,6 +1,7 @@
 package sysx
 
 import (
+	"context"
 	"errors"
 	"io"
 	"io/fs"
@@ -238,7 +239,7 @@ func ListDirDirs(path string) ([]string, error) {
 //	    log.Fatal(err)
 //	}
 func CopyDir(src, dst string) error {
-	return copyDir(src, dst, false)
+	return copyDir(context.Background(), src, dst, false)
 }
 
 // ClearDir removes all files and subdirectories from the directory at path,

@@ -1,6 +1,7 @@
 package sysx
 
 import (
+	"context"
 	"fmt"
 	"io"
 	"io/fs"
@@ -13,6 +14,14 @@ import (
 // copyFile streams src into dst. extraFlags are added to the flags used to
 // open dst.
 func copyFile(src, dst string, extraFlags int) error {
+	return copyFileWith(src, dst, extraFlags, io.Copy)
+}
+
+// transferFunc copies the content of in to out, like io.Copy.
+type transferFunc func(out io.Writer, in io.Reader) (int64, error)
+
+// copyFileWith is copyFile with the content moved by transfer.
+func copyFileWith(src, dst string, extraFlags int, transfer transferFunc) error {
 	in, err := os.Open(src)
 	if err != nil {
 		return err
@@ -30,7 +39,7 @@ func copyFile(src, dst string, extraFlags int) error {
 	if err != nil {
 		return err
 	}
-	err = overwrite(out, in, info)
+	err = overwrite(out, in, info, transfer)
 	if cerr := out.Close(); err == nil {
 		err = cerr
 	}
@@ -39,7 +48,7 @@ func copyFile(src, dst string, extraFlags int) error {
 
 // overwrite replaces the content of out with that of in, refusing to do so
 // when both are the same file.
-func overwrite(out, in *os.File, inInfo os.FileInfo) error {
+func overwrite(out, in *os.File, inInfo os.FileInfo, transfer transferFunc) error {
 	outInfo, err := out.Stat()
 	if err != nil {
 		return err
@@ -52,7 +61,7 @@ func overwrite(out, in *os.File, inInfo os.FileInfo) error {
 			return err
 		}
 	}
-	_, err = io.Copy(out, in)
+	_, err = transfer(out, in)
 	return err
 }
 
@@ -113,7 +122,7 @@ func linkEscapes(root, linkPath, target string) bool {
 
 // copyDir implements CopyDir. With keepLinks, links are recreated verbatim even
 // when they point outside src, as a rename would keep them.
-func copyDir(src, dst string, keepLinks bool) error {
+func copyDir(ctx context.Context, src, dst string, keepLinks bool) error {
 	info, err := os.Stat(src)
 	if err != nil {
 		return err
@@ -124,11 +133,14 @@ func copyDir(src, dst string, keepLinks bool) error {
 	if isWithin(src, dst) {
 		return &os.LinkError{Op: "CopyDir into itself", Old: src, New: dst, Err: os.ErrInvalid}
 	}
-	return copyTree(src, src, dst, info.Mode(), keepLinks)
+	return copyTree(ctx, src, src, dst, info.Mode(), keepLinks)
 }
 
 // copyTree copies the directory src, which lies under root, to dst.
-func copyTree(root, src, dst string, mode os.FileMode, keepLinks bool) error {
+func copyTree(ctx context.Context, root, src, dst string, mode os.FileMode, keepLinks bool) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
 	if err := os.MkdirAll(dst, mode); err != nil {
 		return err
 	}
@@ -139,7 +151,10 @@ func copyTree(root, src, dst string, mode os.FileMode, keepLinks bool) error {
 	for _, entry := range entries {
 		from := filepath.Join(src, entry.Name())
 		to := filepath.Join(dst, entry.Name())
-		if err := copyEntry(root, from, to, entry, keepLinks); err != nil {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		if err := copyEntry(ctx, root, from, to, entry, keepLinks); err != nil {
 			return err
 		}
 	}
@@ -148,7 +163,7 @@ func copyTree(root, src, dst string, mode os.FileMode, keepLinks bool) error {
 
 // copyEntry copies one directory entry without following a link that already
 // exists at the destination.
-func copyEntry(root, from, to string, entry os.DirEntry, keepLinks bool) error {
+func copyEntry(ctx context.Context, root, from, to string, entry os.DirEntry, keepLinks bool) error {
 	var link string
 	isLink := entry.Type()&os.ModeSymlink != 0
 	if isLink {
@@ -174,7 +189,7 @@ func copyEntry(root, from, to string, entry os.DirEntry, keepLinks bool) error {
 		if err != nil {
 			return err
 		}
-		return copyTree(root, from, to, info.Mode(), keepLinks)
+		return copyTree(ctx, root, from, to, info.Mode(), keepLinks)
 	case isLink:
 		if os.Symlink(link, to) == nil {
 			return nil
@@ -185,9 +200,9 @@ func copyEntry(root, from, to string, entry os.DirEntry, keepLinks bool) error {
 		if !filepath.IsAbs(target) {
 			target = filepath.Join(filepath.Dir(from), link)
 		}
-		return copyFile(target, to, openNoFollow)
+		return copyFileWith(target, to, openNoFollow, contextCopy(ctx))
 	default:
-		return copyFile(from, to, openNoFollow)
+		return copyFileWith(from, to, openNoFollow, contextCopy(ctx))
 	}
 }
 
@@ -222,7 +237,7 @@ func moveAcrossDevices(src, dst string) error {
 				return fail(syscall.ENOTEMPTY)
 			}
 		}
-		if err := copyDir(src, dst, true); err != nil {
+		if err := copyDir(context.Background(), src, dst, true); err != nil {
 			return err
 		}
 		return os.RemoveAll(src)
