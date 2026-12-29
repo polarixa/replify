@@ -1,9 +1,12 @@
 package replify
 
 import (
+	"context"
 	"errors"
 	"io/fs"
 	"path/filepath"
+
+	"github.com/polarixa/replify/pkg/sysx"
 )
 
 // fsClass describes how a file system error is reported.
@@ -27,8 +30,12 @@ func classifyFS(err error) fsClass {
 		return fsClass{Forbidden, ReasonCodeOperationForbidden, CategoryAuthorization, "file system is read-only"}
 	case isDirNotEmpty(err): // Before fs.ErrExist, which a "directory not empty" error also matches.
 		return fsClass{Conflict, ReasonCodeResourceConflict, CategoryConcurrencyIdempotency, "directory is not empty"}
-	case isFileBusy(err):
+	case isFileBusy(err) || errors.Is(err, sysx.ErrLocked):
 		return fsClass{Locked, ReasonCodeResourceLocked, CategoryConcurrencyIdempotency, "file is in use or locked"}
+	case errors.Is(err, context.Canceled):
+		return fsClass{ClientClosedRequest, ReasonCodeJobCancelled, CategorySystem, "operation was cancelled"}
+	case errors.Is(err, context.DeadlineExceeded):
+		return fsClass{RequestTimeout, ReasonCodeRequestTimeout, CategorySystem, "operation timed out"}
 	case errors.Is(err, fs.ErrPermission):
 		return fsClass{Forbidden, ReasonCodePermissionDenied, CategoryAuthorization, "permission denied"}
 	case errors.Is(err, fs.ErrNotExist):
