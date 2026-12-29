@@ -91,6 +91,10 @@ Runnable programs showing the public `replify` API. Each one is self-contained
 | 80  | fs_resource_streaming   | `ResourceFromReader` spilling to disk, `ResourceFromTempFile`                                                                | `go run ./examples/80_fs_resource_streaming`         |
 | 81  | fs_errors               | Status, reason code, `errors.Is`/`As`, `ErrNilResource`, no paths in JSON                                                    | `go run ./examples/81_fs_errors`                     |
 | 82  | fs_http_service         | Upload and download over HTTP with `filepath.IsLocal`                                                                        | `go run ./examples/82_fs_http_service`               |
+| 83  | fs_walk_find            | `WalkDir` with `fs.SkipDir`, `Glob`, `FindFiles`, malformed pattern, missing root                                            | `go run ./examples/83_fs_walk_find`                  |
+| 84  | fs_mime_content         | `MimeFromContent` compared with `MimeFromName`, empty and missing files                                                      | `go run ./examples/84_fs_mime_content`               |
+| 85  | fs_root                 | `OpenRoot` and `RootFS`: write, read, list, remove; unsafe names 400, links out of the root 403; `SafeJoin`                  | `go run ./examples/85_fs_root`                       |
+| 86  | fs_root_fileserver      | `http.FileServer` over `RootFS.FS`: 200, 404 and 403                                                                         | `go run ./examples/86_fs_root_fileserver`            |
 
 Examples 39 to 42 and 58 to 67 share `examples/internal/exutil` (a development logger, a small SSE client parser and a raw-HTTP fetch helper for the gzip examples). It belongs to the
 examples, not to the replify API.
@@ -126,9 +130,11 @@ real-life pitfall: put the parsed body in `debug` (so keys can match), not a raw
 
 ## File system examples: platform notes
 
-Examples 68 to 82 call every `replify.FS` method. They work only inside a temporary directory, apart from reading the
+Examples 68 to 86 call every `replify.FS` and `RootFS` method. They work only inside a temporary directory, apart from reading the
 process directories (example 71) and using the system temporary directory (example 78). The permission results in examples
-69 and 81 assume Linux or macOS and a user that is not root.
+69 and 81 assume Linux or macOS and a user that is not root. Examples 85 and 86 create
+symbolic links, which Windows may not allow. See the `RootFS` doc comment for the limits of confinement on older Go 1.24
+releases.
 
 ## Running everything
 

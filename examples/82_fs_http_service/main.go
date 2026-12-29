@@ -51,7 +51,8 @@ func run(dir string) error {
 }
 
 // target returns the file for the requested name, or answers 400. It does not
-// guard against symbolic links inside dir: use os.Root if users can create them.
+// guard against symbolic links inside dir: use replify.FS.OpenRoot if users can
+// create them (example 85).
 func target(dir string, rw http.ResponseWriter, r *http.Request) (string, bool) {
 	name := r.URL.Query().Get("name")
 	if !filepath.IsLocal(name) {
