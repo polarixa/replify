@@ -56,7 +56,7 @@ func wantDenied(t *testing.T, r *RootFS, dir, name string, status int) {
 		if w.StatusCode() != status {
 			t.Errorf("%q: status = %d, want %d (%v)", name, w.StatusCode(), status, w.Cause())
 		}
-		if strings.Contains(w.JSON(), filepath.Base(dir)) {
+		if strings.Contains(w.JSON(), filepath.Base(filepath.Dir(dir))) {
 			t.Errorf("%q: serialized response exposes a path: %s", name, w.JSON())
 		}
 	}
@@ -220,7 +220,7 @@ func TestFS_SafeJoinAndMimeFromContent(t *testing.T) {
 		t.Errorf("MimeFromContent = %q", ct)
 	}
 	ct, w = FS.MimeFromContent(filepath.Join(d, "missing"))
-	if ct != "" || w.StatusCode() != 404 || strings.Contains(w.JSON(), filepath.Base(d)) {
+	if ct != "" || w.StatusCode() != 404 || strings.Contains(w.JSON(), filepath.Base(filepath.Dir(d))) {
 		t.Errorf("MimeFromContent(missing) = %q, %s", ct, w.JSON())
 	}
 }

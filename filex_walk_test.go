@@ -52,7 +52,7 @@ func TestFS_Walk(t *testing.T) {
 				return
 			}
 			wantFSFailure(t, tt.response, tt.status, tt.code, tt.category)
-			if strings.Contains(tt.response.JSON(), filepath.Base(root)) {
+			if strings.Contains(tt.response.JSON(), filepath.Base(filepath.Dir(root))) {
 				t.Errorf("path leaked: %s", tt.response.JSON())
 			}
 		})

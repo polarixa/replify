@@ -39,18 +39,69 @@ type (
 
 // Open flags for [FileSystem.OpenFile] and [FileSystem.AtomicOpenFile].
 const (
-	CWA  = sysx.CWA
-	CWT  = sysx.CWT
-	CW   = sysx.CW
-	AW   = sysx.AW
-	TW   = sysx.TW
-	RO   = sysx.RO
-	RW   = sysx.RW
-	CRW  = sysx.CRW
+	// os.O_CREATE | os.O_WRONLY | os.O_APPEND
+	//
+	// Flag for opening a file for writing with append mode and creating it if it doesn't exist.
+	CWA = sysx.CWA
+
+	// os.O_CREATE | os.O_WRONLY | os.O_TRUNC
+	//
+	// Flag for opening a file for writing with truncate mode and creating it if it doesn't exist.
+	CWT = sysx.CWT
+
+	// os.O_CREATE | os.O_WRONLY
+	//
+	// Flag for opening a file for writing and creating it if it doesn't exist.
+	CW = sysx.CW
+
+	// os.O_APPEND | os.O_WRONLY
+	//
+	// Flag for opening a file for writing with append mode.
+	AW = sysx.AW
+
+	// os.O_TRUNC | os.O_WRONLY
+	//
+	// Flag for opening a file for writing with truncate mode.
+	TW = sysx.TW
+
+	// os.O_RDONLY
+	//
+	// Flag for opening a file for reading only.
+	RO = sysx.RO
+
+	// os.O_RDWR
+	//
+	// Flag for opening a file for reading and writing.
+	RW = sysx.RW
+
+	// os.O_RDWR | os.O_CREATE
+	//
+	// Flag for opening a file for reading and writing and creating it if it doesn't exist.
+	CRW = sysx.CRW
+
+	// os.O_RDWR | os.O_CREATE | os.O_TRUNC
+	//
+	// Flag for opening a file for reading and writing with truncate mode and creating it if it doesn't exist.
 	CRWT = sysx.CRWT
-	ARW  = sysx.ARW
+
+	// os.O_RDWR | os.O_APPEND
+	//
+	// Flag for opening a file for reading and writing with append mode.
+	ARW = sysx.ARW
+
+	// os.O_RDWR | os.O_APPEND | os.O_TRUNC
+	//
+	// Flag for opening a file for reading and writing with append and truncate mode and creating it if it doesn't exist.
 	TARW = sysx.TARW
-	TRW  = sysx.TRW
+
+	// os.O_RDWR | os.O_TRUNC
+	//
+	// Flag for opening a file for reading and writing with truncate mode.
+	TRW = sysx.TRW
+
+	// os.O_RDWR | os.O_CREATE | os.O_APPEND
+	//
+	// Flag for opening a file for reading and writing with append mode and creating it if it doesn't exist.
 	CRWA = sysx.CRWA
 )
 

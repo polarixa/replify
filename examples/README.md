@@ -95,6 +95,14 @@ Runnable programs showing the public `replify` API. Each one is self-contained
 | 84  | fs_mime_content         | `MimeFromContent` compared with `MimeFromName`, empty and missing files                                                      | `go run ./examples/84_fs_mime_content`               |
 | 85  | fs_root                 | `OpenRoot` and `RootFS`: write, read, list, remove; unsafe names 400, links out of the root 403; `SafeJoin`                  | `go run ./examples/85_fs_root`                       |
 | 86  | fs_root_fileserver      | `http.FileServer` over `RootFS.FS`: 200, 404 and 403                                                                         | `go run ./examples/86_fs_root_fileserver`            |
+| 87  | fs_try_lock             | `TryAtomicOpenFile` (423), `AtomicOpenFileContext` with deadline (408), cancellation (499) and release                       | `go run ./examples/87_fs_try_lock`                   |
+| 88  | fs_with_file_lock       | `WithFileLock` shared by 50 goroutines, refused re-lock, unlock after a panic                                                | `go run -race ./examples/88_fs_with_file_lock`       |
+| 89  | fs_attributes           | `Chmod`, `Chtimes`, `Chown`                                                                                                  | `go run ./examples/89_fs_attributes`                 |
+| 90  | fs_symlinks             | `CreateSymlink`, `ReadLink`, `EvalSymlinks`, dangling link                                                                   | `go run ./examples/90_fs_symlinks`                   |
+| 91  | fs_compare_unique       | `FilesEqual` and `UniqueName` with an `O_EXCL` retry                                                                         | `go run ./examples/91_fs_compare_unique`             |
+| 92  | fs_sizes                | `DirSize`, `DiskUsage`, `Usage`                                                                                              | `go run ./examples/92_fs_sizes`                      |
+| 93  | fs_partial_reads        | `ReadRange`, `TailBytes`, `ReadBytesLimited` and `ErrFileTooLarge`                                                           | `go run ./examples/93_fs_partial_reads`              |
+| 94  | fs_etag                 | `FileETag` answering `If-None-Match` before `ServeFile`                                                                      | `go run ./examples/94_fs_etag`                       |
 
 Examples 39 to 42 and 58 to 67 share `examples/internal/exutil` (a development logger, a small SSE client parser and a raw-HTTP fetch helper for the gzip examples). It belongs to the
 examples, not to the replify API.
@@ -130,10 +138,9 @@ real-life pitfall: put the parsed body in `debug` (so keys can match), not a raw
 
 ## File system examples: platform notes
 
-Examples 68 to 86 call the `replify.FS` and `RootFS` methods, except the lock methods
-(`TryAtomicOpenFile`, `AtomicOpenFileContext`, `WithFileLock`) and those of `filex_meta.go`. They work only inside a temporary directory, apart from reading the
+Examples 68 to 94 call the `replify.FS` and `RootFS` methods. They work only inside a temporary directory, apart from reading the
 process directories (example 71) and using the system temporary directory (example 78). The permission results in examples
-69 and 81 assume Linux or macOS and a user that is not root. Examples 85 and 86 create
+69, 81 and 89 assume Linux or macOS and a user that is not root. Examples 85, 86 and 90 create
 symbolic links, which Windows may not allow. See the `RootFS` doc comment for the limits of confinement on older Go 1.24
 releases.
 
