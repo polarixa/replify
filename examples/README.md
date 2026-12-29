@@ -130,7 +130,8 @@ real-life pitfall: put the parsed body in `debug` (so keys can match), not a raw
 
 ## File system examples: platform notes
 
-Examples 68 to 86 call the `replify.FS` and `RootFS` methods, except `TryAtomicOpenFile`, `AtomicOpenFileContext` and `WithFileLock`. They work only inside a temporary directory, apart from reading the
+Examples 68 to 86 call the `replify.FS` and `RootFS` methods, except the lock methods
+(`TryAtomicOpenFile`, `AtomicOpenFileContext`, `WithFileLock`) and those of `filex_meta.go`. They work only inside a temporary directory, apart from reading the
 process directories (example 71) and using the system temporary directory (example 78). The permission results in examples
 69 and 81 assume Linux or macOS and a user that is not root. Examples 85 and 86 create
 symbolic links, which Windows may not allow. See the `RootFS` doc comment for the limits of confinement on older Go 1.24
