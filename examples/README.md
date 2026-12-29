@@ -103,6 +103,11 @@ Runnable programs showing the public `replify` API. Each one is self-contained
 | 92  | fs_sizes                | `DirSize`, `DiskUsage`, `Usage`                                                                                              | `go run ./examples/92_fs_sizes`                      |
 | 93  | fs_partial_reads        | `ReadRange`, `TailBytes`, `ReadBytesLimited` and `ErrFileTooLarge`                                                           | `go run ./examples/93_fs_partial_reads`              |
 | 94  | fs_etag                 | `FileETag` answering `If-None-Match` before `ServeFile`                                                                      | `go run ./examples/94_fs_etag`                       |
+| 95  | fs_gzip                 | `GzipFile` and `GunzipFile`, broken input, same file                                                                         | `go run ./examples/95_fs_gzip`                       |
+| 96  | fs_zip                  | `ZipDir` and `Unzip` round trip; links are skipped                                                                           | `go run ./examples/96_fs_zip`                        |
+| 97  | fs_unzip_untrusted      | `Unzip` against zip-slip (400), a size bomb (413) and a broken archive                                                       | `go run ./examples/97_fs_unzip_untrusted`            |
+| 98  | fs_gzip_resource        | `GzipResource` served as a download                                                                                          | `go run ./examples/98_fs_gzip_resource`              |
+| 99  | fs_cleanup              | `CleanupOldFiles` with a pattern and a maximum age                                                                           | `go run ./examples/99_fs_cleanup`                    |
 
 Examples 39 to 42 and 58 to 67 share `examples/internal/exutil` (a development logger, a small SSE client parser and a raw-HTTP fetch helper for the gzip examples). It belongs to the
 examples, not to the replify API.
@@ -138,9 +143,9 @@ real-life pitfall: put the parsed body in `debug` (so keys can match), not a raw
 
 ## File system examples: platform notes
 
-Examples 68 to 94 call the `replify.FS` and `RootFS` methods. They work only inside a temporary directory, apart from reading the
+Examples 68 to 99 call every `replify.FS` and `RootFS` method. They work only inside a temporary directory, apart from reading the
 process directories (example 71) and using the system temporary directory (example 78). The permission results in examples
-69, 81 and 89 assume Linux or macOS and a user that is not root. Examples 85, 86 and 90 create
+69, 81 and 89 assume Linux or macOS and a user that is not root. Examples 85, 86, 90 and 96 create
 symbolic links, which Windows may not allow. See the `RootFS` doc comment for the limits of confinement on older Go 1.24
 releases.
 
