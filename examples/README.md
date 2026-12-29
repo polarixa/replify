@@ -113,6 +113,13 @@ Runnable programs showing the public `replify` API. Each one is self-contained
 | 102 | fs_cas_store            | `PutCAS` deduplication and `VerifyFile` against damage                                                                       | `go run ./examples/102_fs_cas_store`                 |
 | 103 | fs_quota                | `WriteWithQuota` under concurrent writers, 507 `ErrQuotaExceeded`                                                            | `go run -race ./examples/103_fs_quota`               |
 | 104 | fs_if_match             | `PUT` with `If-Match` and `WriteIfMatch`: 204, 412, 428, 404                                                                 | `go run ./examples/104_fs_if_match`                  |
+| 105 | fs_chunk_basics         | `SaveChunk` and `MergeChunks`: out of order, 409, 400                                                                        | `go run ./examples/105_fs_chunk_basics`              |
+| 106 | chunk_rest_upload       | REST chunked upload: create, `PUT` chunks, status, complete                                                                  | `go run ./examples/106_chunk_rest_upload`            |
+| 107 | chunk_rest_resume       | resume from the missing chunks; complete is idempotent                                                                       | `go run ./examples/107_chunk_rest_resume`            |
+| 108 | chunk_rest_parallel     | parallel chunks with retry and backoff on 503                                                                                | `go run -race ./examples/108_chunk_rest_parallel`    |
+| 109 | chunk_rest_errors       | 401, 400, 404, 409, 413, 422 responses                                                                                       | `go run ./examples/109_chunk_rest_errors`            |
+| 110 | chunk_rest_cleanup      | abort, and reclaim orphans with `CleanupOldFiles`                                                                            | `go run ./examples/110_chunk_rest_cleanup`           |
+| 111 | chunk_service_interface | decorate and fake the upload `Service` interface                                                                             | `go run ./examples/111_chunk_service_interface`      |
 
 Examples 39 to 42 and 58 to 67 share `examples/internal/exutil` (a development logger, a small SSE client parser and a raw-HTTP fetch helper for the gzip examples). It belongs to the
 examples, not to the replify API.
@@ -146,9 +153,24 @@ real-life pitfall: put the parsed body in `debug` (so keys can match), not a raw
 - **SSE envelopes and `Slogging` are not run separately.** They use the same scrubbed paths as `JSON` and `String` (examples 56 and 51).
 - **Secrets inside a string are found only by regex.** A key cannot match inside `{"password":"x"}` kept as text (example 52).
 
+## Chunked upload REST service
+
+Examples 106 to 111 share a sample service in [`internal/uploadapi`](internal/uploadapi). Handlers depend on its `Service` interface;
+`FileService` implements it with `replify.FS`.
+
+| Method and path                       | Purpose       | Success | Failures                |
+| ------------------------------------- | ------------- | ------- | ----------------------- |
+| `POST /v1/uploads`                    | start         | 201     | 400, 401, 413           |
+| `PUT /v1/uploads/{id}/chunks/{index}` | send a chunk  | 204     | 400, 404, 409, 413, 422 |
+| `GET /v1/uploads/{id}`                | missing parts | 200     | 401, 404                |
+| `POST /v1/uploads/{id}/complete`      | assemble      | 200     | 404, 409, 422           |
+| `DELETE /v1/uploads/{id}`             | abort         | 204     | 404, 409                |
+
+It is a sample, not a production server: upload records are in memory, there is one token and no limit per user.
+
 ## File system examples: platform notes
 
-Examples 68 to 104 call every `replify.FS` and `RootFS` method. They work only inside a temporary directory, apart from reading the
+Examples 68 to 111 call the `replify.FS` and `RootFS` methods. They work only inside a temporary directory, apart from reading the
 process directories (example 71) and using the system temporary directory (example 78). The permission results in examples
 69, 81 and 89 assume Linux or macOS and a user that is not root. Examples 85, 86, 90 and 96 create
 symbolic links, which Windows may not allow. See the `RootFS` doc comment for the limits of confinement on older Go 1.24
