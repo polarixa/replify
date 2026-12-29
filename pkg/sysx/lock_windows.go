@@ -3,6 +3,7 @@
 package sysx
 
 import (
+	"errors"
 	"os"
 	"syscall"
 	"unsafe"
@@ -11,6 +12,9 @@ import (
 const (
 	lockfileExclusiveLock   = 2
 	lockfileFailImmediately = 1
+
+	// errorLockViolation is the Windows ERROR_LOCK_VIOLATION code.
+	errorLockViolation = syscall.Errno(33)
 )
 
 var (
@@ -24,9 +28,23 @@ var (
 // On Windows, it uses LockFileEx to provide exclusive or shared access
 // for the entire file.
 func lockFile(f *os.File, isWrite bool) error {
-	var flags uint32 = 0
+	return lockFileEx(f, isWrite, 0)
+}
+
+// tryLockFile is lockFile without waiting. It returns [ErrLocked] if another
+// handle holds a conflicting lock.
+func tryLockFile(f *os.File, isWrite bool) error {
+	err := lockFileEx(f, isWrite, lockfileFailImmediately)
+	if errors.Is(err, errorLockViolation) {
+		return ErrLocked
+	}
+	return err
+}
+
+// lockFileEx locks the entire file with the extra LockFileEx flags.
+func lockFileEx(f *os.File, isWrite bool, flags uint32) error {
 	if isWrite {
-		flags = lockfileExclusiveLock
+		flags |= lockfileExclusiveLock
 	}
 
 	// We use 0xffffffff for both Low and High parts to mean "infinity"

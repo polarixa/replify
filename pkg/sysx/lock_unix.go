@@ -3,6 +3,7 @@
 package sysx
 
 import (
+	"errors"
 	"os"
 	"syscall"
 )
@@ -15,9 +16,22 @@ func lockFile(f *os.File, isWrite bool) error {
 	if isWrite {
 		how = syscall.LOCK_EX
 	}
-	// LOCK_NB is not used here to ensure we wait for the lock.
-	// If the user wants non-blocking, we'd need another API.
+	// LOCK_NB is not used here to ensure we wait for the lock; see tryLockFile.
 	return syscall.Flock(int(f.Fd()), how)
+}
+
+// tryLockFile is lockFile without waiting. It returns [ErrLocked] if another
+// handle holds a conflicting lock.
+func tryLockFile(f *os.File, isWrite bool) error {
+	how := syscall.LOCK_SH
+	if isWrite {
+		how = syscall.LOCK_EX
+	}
+	err := syscall.Flock(int(f.Fd()), how|syscall.LOCK_NB)
+	if errors.Is(err, syscall.EWOULDBLOCK) {
+		return ErrLocked
+	}
+	return err
 }
 
 // unlockFile releases the advisory lock on the given file handle.
