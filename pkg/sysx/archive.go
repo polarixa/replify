@@ -380,7 +380,7 @@ func rejectLinks(dir, name string) error {
 			return err
 		}
 		if info.Mode()&fs.ModeSymlink != 0 {
-			return &fs.PathError{Op: "unzip", Path: path, Err: ErrPathEscape}
+			return &fs.PathError{Op: "resolve", Path: path, Err: ErrPathEscape}
 		}
 	}
 	return nil

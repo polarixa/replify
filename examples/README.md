@@ -109,6 +109,10 @@ Runnable programs showing the public `replify` API. Each one is self-contained
 | 98  | fs_gzip_resource        | `GzipResource` served as a download                                                                                          | `go run ./examples/98_fs_gzip_resource`              |
 | 99  | fs_cleanup              | `CleanupOldFiles` with a pattern and a maximum age                                                                           | `go run ./examples/99_fs_cleanup`                    |
 | 100 | fs_copy_progress_sse    | `CopyFileProgress` streamed to the client with `SSEStream`                                                                   | `go run ./examples/100_fs_copy_progress_sse`         |
+| 101 | fs_context_copy         | `StreamLinesContext`, `CopyFileContext`, `CopyDirContext` with 499 and 408                                                   | `go run ./examples/101_fs_context_copy`              |
+| 102 | fs_cas_store            | `PutCAS` deduplication and `VerifyFile` against damage                                                                       | `go run ./examples/102_fs_cas_store`                 |
+| 103 | fs_quota                | `WriteWithQuota` under concurrent writers, 507 `ErrQuotaExceeded`                                                            | `go run -race ./examples/103_fs_quota`               |
+| 104 | fs_if_match             | `PUT` with `If-Match` and `WriteIfMatch`: 204, 412, 428, 404                                                                 | `go run ./examples/104_fs_if_match`                  |
 
 Examples 39 to 42 and 58 to 67 share `examples/internal/exutil` (a development logger, a small SSE client parser and a raw-HTTP fetch helper for the gzip examples). It belongs to the
 examples, not to the replify API.
@@ -144,8 +148,7 @@ real-life pitfall: put the parsed body in `debug` (so keys can match), not a raw
 
 ## File system examples: platform notes
 
-Examples 68 to 100 call the `replify.FS` and `RootFS` methods, except `CopyFileContext`, `CopyDirContext` and
-`StreamLinesContext`. They work only inside a temporary directory, apart from reading the
+Examples 68 to 104 call every `replify.FS` and `RootFS` method. They work only inside a temporary directory, apart from reading the
 process directories (example 71) and using the system temporary directory (example 78). The permission results in examples
 69, 81 and 89 assume Linux or macOS and a user that is not root. Examples 85, 86, 90 and 96 create
 symbolic links, which Windows may not allow. See the `RootFS` doc comment for the limits of confinement on older Go 1.24
