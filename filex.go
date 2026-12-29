@@ -95,9 +95,9 @@ var ErrNilResource = sysx.ErrNilResource
 // server code gets the path through errors.As with an *fs.PathError or
 // *os.LinkError.
 //
-// No method restricts paths to a base directory: "..", absolute paths and
-// symbolic links are followed. Validate untrusted names (filepath.IsLocal)
-// or use os.Root.
+// Methods of FileSystem that take a path do not restrict it to a base
+// directory: "..", absolute paths and symbolic links are followed. For
+// untrusted names use [FileSystem.OpenRoot].
 //
 // Permissions of new files and directories differ between methods and are
 // stated where they matter. Unless a method says otherwise, the umask
@@ -697,6 +697,13 @@ func (FileSystem) HumanizeBytes(size int64) (string, *wrapper) {
 		return v, fsFail("HumanizeBytes", fs.ErrInvalid)
 	}
 	return v, fsOK()
+}
+
+// MimeFromContent returns the media type detected from the first 512 bytes
+// of the file, as sysx.MimeFromContent does. It returns "" on failure.
+func (FileSystem) MimeFromContent(path string) (string, *wrapper) {
+	v, err := sysx.MimeFromContent(path)
+	return v, fsAck("MimeFromContent", err)
 }
 
 // MimeFromName returns the media type for the extension of name, or

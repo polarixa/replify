@@ -1,7 +1,11 @@
 package sysx
 
 import (
+	"errors"
+	"io"
 	"mime"
+	"net/http"
+	"os"
 	"strings"
 
 	"github.com/polarixa/replify/pkg/strutil"
@@ -57,4 +61,34 @@ func MimeFromName(name string) string {
 	default:
 		return MimeOctetStream
 	}
+}
+
+// MimeFromContent returns the media type of the file at path, detected from
+// its first 512 bytes with http.DetectContentType. The extension is ignored.
+// An empty file is reported as "text/plain; charset=utf-8" and unrecognized
+// binary content as [MimeOctetStream].
+//
+// Parameters:
+//   - `path`: the file to inspect.
+//
+// Returns:
+//
+// The media type, or an empty string and an error if the file cannot be read.
+//
+// Example:
+//
+//	ct, err := sysx.MimeFromContent("upload.bin") // "image/png"
+func MimeFromContent(path string) (string, error) {
+	f, err := os.Open(path)
+	if err != nil {
+		return "", err
+	}
+	defer f.Close()
+
+	buf := make([]byte, 512) // All that http.DetectContentType considers.
+	n, err := io.ReadFull(f, buf)
+	if err != nil && !errors.Is(err, io.EOF) && !errors.Is(err, io.ErrUnexpectedEOF) {
+		return "", err
+	}
+	return http.DetectContentType(buf[:n]), nil
 }
