@@ -53,6 +53,8 @@ func classifyFS(err error) fsClass {
 		return fsClass{PreconditionFailed, ReasonCodeResourceVersionConflict, CategoryConcurrencyIdempotency, "file has changed"}
 	case errors.Is(err, sysx.ErrQuotaExceeded):
 		return fsClass{InsufficientStorage, ReasonCodeStorageQuotaExceeded, CategoryFileUpload, "storage quota exceeded"}
+	case errors.Is(err, sysx.ErrChunksIncomplete):
+		return fsClass{Conflict, ReasonCodeResourceConflict, CategoryConcurrencyIdempotency, "upload is incomplete"}
 	case errors.Is(err, errors.ErrUnsupported):
 		return fsClass{NotImplemented, ReasonCodeNotImplemented, CategorySystem, "operation is not supported"}
 	case isStorageFull(err):
