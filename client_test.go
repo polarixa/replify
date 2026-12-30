@@ -441,3 +441,22 @@ func TestClient_FieldLimit(t *testing.T) {
 		}
 	}
 }
+
+func TestClient_GatewayStatus(t *testing.T) {
+	check := func(response *http.Response, wantCode int, wantClass string) {
+		t.Helper()
+		if code, class := gatewayStatus(response); code != wantCode || class != wantClass {
+			t.Errorf("%+v: %d %q, want %d %q", response, code, class, wantCode, wantClass)
+		}
+	}
+	check(nil, 502, "Server Error")
+	for _, status := range []int{0, 101, 200, 302, 399, 600, 999} {
+		check(&http.Response{StatusCode: status}, 502, "Server Error")
+	}
+	for _, status := range []int{400, 404, 499} {
+		check(&http.Response{StatusCode: status}, status, "Client Error")
+	}
+	for _, status := range []int{500, 503, 599} {
+		check(&http.Response{StatusCode: status}, status, "Server Error")
+	}
+}

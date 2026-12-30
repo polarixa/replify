@@ -174,6 +174,21 @@ func httpStatusLevel(code int) slogger.Level {
 	}
 }
 
+// gatewayStatus returns the status code and the header type with which to report
+// that response, the answer of another server, could not be used. The status of
+// response is kept if it is an error status, from 400 to 599. Otherwise, or if
+// response is nil, the status is 502 Bad Gateway.
+func gatewayStatus(response *http.Response) (code int, class string) {
+	code = http.StatusBadGateway
+	if response != nil && response.StatusCode >= http.StatusBadRequest && response.StatusCode <= 599 {
+		code = response.StatusCode
+	}
+	if code < http.StatusInternalServerError {
+		return code, "Client Error"
+	}
+	return code, "Server Error"
+}
+
 // logAtLevel dispatches a single log entry to l at the given level.
 // It uses the appropriate method of the slogger.Logger based on the provided slogger.Level.
 //
