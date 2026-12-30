@@ -187,7 +187,10 @@ type codeRecorder struct {
 
 func (c *codeRecorder) WriteHeader(code int) {
 	c.codes = append(c.codes, code)
-	c.ResponseRecorder.WriteHeader(code)
+	// Like a server, unlike ResponseRecorder, do not take a 1xx as final.
+	if code >= http.StatusOK {
+		c.ResponseRecorder.WriteHeader(code)
+	}
 }
 
 func TestGzipWriterMultipleWritesAndETag(t *testing.T) {

@@ -120,7 +120,7 @@ func TestClient_NotEnvelope(t *testing.T) {
 	} {
 		resp, body := fakeResponse(payload)
 		got, r, err := Decode[clientUser](resp)
-		if !errors.Is(err, ErrNotEnvelope) || r == nil || r.StatusCode() != 500 || !r.IsError() || got.Name != "" {
+		if !errors.Is(err, ErrNotEnvelope) || r == nil || r.StatusCode() != 502 || !r.IsError() || got.Name != "" {
 			t.Errorf("%.40q: %v, %v", payload, r, err)
 			continue
 		}
@@ -130,7 +130,7 @@ func TestClient_NotEnvelope(t *testing.T) {
 	}
 	// No response, and a response without a Body or a status.
 	for _, resp := range []*http.Response{nil, {}} {
-		if r, err := UnwrapHTTP(resp); r == nil || r.StatusCode() != 500 || !errors.Is(err, ErrNotEnvelope) {
+		if r, err := UnwrapHTTP(resp); r == nil || r.StatusCode() != 502 || !errors.Is(err, ErrNotEnvelope) {
 			t.Errorf("UnwrapHTTP(%v) = %v, %v", resp, r, err)
 		}
 		if _, r, err := Decode[clientUser](resp); r == nil || !errors.Is(err, ErrNotEnvelope) {
@@ -331,7 +331,7 @@ func TestClient_DecodeOr(t *testing.T) {
 	}
 	for _, data := range []string{`"text"`, `[1]`, `{"field":7}`} {
 		_, p, r, err := decode(`{"status_code":404,"message":"gone","data":` + data + `}`)
-		if r == nil || p != (clientProblem{}) || !errors.As(err, &typeErr) || !strings.Contains(err.Error(), "404: gone") {
+		if r == nil || p != (clientProblem{}) || !errors.As(err, &typeErr) || !strings.Contains(err.Error(), `404: "gone"`) {
 			t.Errorf("%s: %+v, %v", data, p, err)
 		}
 		// Decode does not look at the data of a failure.
@@ -352,13 +352,13 @@ func TestClient_FailureResponse(t *testing.T) {
 		body            io.Reader
 		code            ReasonCode
 	}{
-		{0, 500, strings.NewReader("secret"), ReasonCodeDependencyInvalidResponse},
-		{200, 500, strings.NewReader("<html>secret</html>"), ReasonCodeDependencyInvalidResponse},
-		{204, 500, strings.NewReader(""), ReasonCodeDependencyInvalidResponse},
-		{302, 302, strings.NewReader(""), ReasonCodeDependencyInvalidResponse},
+		{0, 502, strings.NewReader("secret"), ReasonCodeDependencyInvalidResponse},
+		{200, 502, strings.NewReader("<html>secret</html>"), ReasonCodeDependencyInvalidResponse},
+		{204, 502, strings.NewReader(""), ReasonCodeDependencyInvalidResponse},
+		{302, 502, strings.NewReader(""), ReasonCodeDependencyInvalidResponse},
 		{404, 404, strings.NewReader("secret"), ReasonCodeDependencyInvalidResponse},
 		{503, 503, strings.NewReader(`{"secret":1}`), ReasonCodeDependencyInvalidResponse},
-		{200, 500, errorReader{boom}, ReasonCodeDependencyFailed},
+		{200, 502, errorReader{boom}, ReasonCodeDependencyFailed},
 		{504, 504, errorReader{boom}, ReasonCodeDependencyFailed},
 	} {
 		resp := &http.Response{StatusCode: c.transport, Body: io.NopCloser(c.body)}
@@ -382,6 +382,62 @@ func TestClient_FailureResponse(t *testing.T) {
 		again, _ := fakeResponse(sent)
 		if r, err := UnwrapHTTP(again); err != nil || r.StatusCode() != c.want {
 			t.Errorf("%d: roundtrip: %v, %v", c.transport, r, err)
+		}
+	}
+}
+
+func TestClient_HostileEnvelope(t *testing.T) {
+	get := func(transport int, body string) (*R, error) {
+		resp, _ := fakeResponse(body)
+		resp.StatusCode = transport
+		return UnwrapHTTP(resp)
+	}
+
+	// The HTTP status denies the success that the body claims.
+	for _, transport := range []int{400, 500, 503} {
+		r, err := get(transport, `{"status_code":200}`)
+		if !errors.Is(err, ErrNotEnvelope) || r.StatusCode() != transport || r.IsSuccess() {
+			t.Errorf("%d: %v, %v", transport, r, err)
+		}
+		// A failure in the body is taken as it is.
+		if r, err := get(transport, `{"status_code":404}`); err != nil || r.StatusCode() != 404 {
+			t.Errorf("%d: %v, %v", transport, r, err)
+		}
+	}
+
+	big := strings.Repeat("a", maxMetadataBytes)
+	for _, field := range []string{`"message":"` + big + `"`, `"debug":{"k":"` + big + `"}`, `"other":"` + big + `"`} {
+		if _, err := get(200, `{"status_code":200,`+field+`}`); !errors.Is(err, ErrNotEnvelope) {
+			t.Errorf("%.20s: %v", field, err)
+		}
+	}
+	// "data" does not count.
+	for _, field := range []string{`"data":"` + big + `"`, `"data":["` + big + `"]`} {
+		if _, err := get(200, `{"status_code":200,`+field+`}`); err != nil {
+			t.Errorf("%.20s: %v", field, err)
+		}
+	}
+
+	resp, _ := fakeResponse(`{"status_code":500,"message":"x\nlevel=ERROR forged ` + strings.Repeat("é", 10000) + `"}`)
+	_, _, err := Decode[any](resp)
+	if err == nil || strings.Contains(err.Error(), "\n") || len([]rune(err.Error())) > maxMessageRunes+80 {
+		t.Errorf("err = %.400v", err)
+	}
+}
+
+func TestClient_FieldLimit(t *testing.T) {
+	// body has n top-level fields, and commas that do not separate any.
+	body := func(n int) string {
+		fields := []string{`"status_code":200`, `"data":[1,2,{"a":3,"b":4}]`, `"message":"a,\\\",{,["`}
+		for i := len(fields); i < n; i++ {
+			fields = append(fields, `"k`+strconv.Itoa(i)+`":",,,"`)
+		}
+		return "{" + strings.Join(fields, ",") + "}"
+	}
+	for n, ok := range map[int]bool{3: true, maxEnvelopeFields: true, maxEnvelopeFields + 1: false, 100000: false} {
+		resp, _ := fakeResponse(body(n))
+		if _, err := UnwrapHTTP(resp); (err == nil) != ok || (!ok && !errors.Is(err, ErrNotEnvelope)) {
+			t.Errorf("%d fields: %v", n, err)
 		}
 	}
 }
