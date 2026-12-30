@@ -212,6 +212,26 @@ func (m *meta) WithDeltaValue(value float64) *meta {
 	return m
 }
 
+// WithIdempotentReplay marks the response as a replay of an earlier response to
+// the same Idempotency-Key. [IdempotencyMiddleware] sets it on the responses it
+// replays; it serializes as "idempotent_replay" when true.
+//
+// Parameters:
+//   - `value`: true when the response is a replay.
+//
+// Returns:
+//   - A pointer to the modified [meta] instance, enabling method chaining.
+func (m *meta) WithIdempotentReplay(value bool) *meta {
+	m.idempotentReplay = value
+	return m
+}
+
+// IsIdempotentReplay reports whether the response was replayed for a repeated
+// Idempotency-Key. It returns false when [meta] is unavailable.
+func (m *meta) IsIdempotentReplay() bool {
+	return m.Available() && m.idempotentReplay
+}
+
 // WithDeltaCnt sets the delta count for the [meta] instance.
 // Represents the number of changes introduced by payload normalization or transformation.
 //
@@ -1297,6 +1317,9 @@ func (m *meta) Respond() map[string]any {
 	if m.IsDeltaValuePresent() {
 		mk["delta_value"] = m.deltaValue
 	}
+	if m.idempotentReplay {
+		mk["idempotent_replay"] = true
+	}
 	return mk
 }
 
@@ -1395,6 +1418,9 @@ func (m *meta) Equal(other *meta) bool {
 	if m.deltaCnt != other.deltaCnt {
 		return false
 	}
+	if m.idempotentReplay != other.idempotentReplay {
+		return false
+	}
 	return true
 }
 
@@ -1438,6 +1464,10 @@ func (m *meta) String() string {
 	if m.IsDeltaValuePresent() {
 		sw.Space()
 		sw.AppendF("delta_value=%f", m.deltaValue)
+	}
+	if m.idempotentReplay {
+		sw.Space()
+		sw.AppendF("idempotent_replay=%t", m.idempotentReplay)
 	}
 	return sw.String()
 }
@@ -1594,6 +1624,8 @@ func (m *meta) Clone() *meta {
 		requestedTime: m.requestedTime,
 		deltaValue:    m.deltaValue,
 		deltaCnt:      m.deltaCnt,
+
+		idempotentReplay: m.idempotentReplay,
 	}
 
 	if m.customFields != nil {

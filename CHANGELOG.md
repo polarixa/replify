@@ -22,6 +22,18 @@ reorganises files internally is not marked as breaking.
 
 </details>
 
+## [Unreleased]
+
+### Added
+
+- Added `IdempotencyMiddleware`, which replays the stored response to a repeated `Idempotency-Key` on `POST`,
+  `PUT` and `PATCH`, with the `IdempotencyStore` interface and two stores under `integrations/idempotency/`:
+  `memorystore` and `redisstore` (used through its `Client` interface, so there is no new dependency). Replays carry
+  `X-Idempotent-Replayed: true` and `meta.idempotent_replay: true`. See
+  [`docs/guides/idempotency.md`](docs/guides/idempotency.md).
+- Added `meta.WithIdempotentReplay` and `meta.IsIdempotentReplay`, and the `HeaderIdempotencyKey` and
+  `HeaderXIdempotentReplayed` constants.
+
 ## [v1.0.64] - 2026-12-30
 
 ### Added

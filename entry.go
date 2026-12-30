@@ -226,6 +226,9 @@ func UnwrapJSON(jsonValue string) (w *wrapper, err error) {
 				meta.deltaValue = v
 			}
 		}
+		if value, exists := values["idempotent_replay"].(bool); exists {
+			meta.idempotentReplay = value
+		}
 		w.meta = meta
 	}
 	if values, exists := data["header"].(map[string]any); exists {

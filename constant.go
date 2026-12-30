@@ -302,6 +302,15 @@ const (
 	// 	Example: "1790442053"
 	HeaderXRequestTime HeaderType = "X-Request-Time"
 
+	// Idempotency-Key is a client-chosen key that makes a retried POST, PUT or PATCH safe,
+	// see [IdempotencyMiddleware].
+	// 	Example: "8e03978e-40d5-43e8-bc93-6894a57f9324"
+	HeaderIdempotencyKey HeaderType = "Idempotency-Key"
+
+	// X-Idempotent-Replayed is "true" on a response replayed for a repeated Idempotency-Key.
+	// 	Example: "true"
+	HeaderXIdempotentReplayed HeaderType = "X-Idempotent-Replayed"
+
 	// X-Locale specifies the locale of the client making the request.
 	// 	Example: "en_US"
 	HeaderXLocale HeaderType = "X-Locale"
