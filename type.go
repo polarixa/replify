@@ -498,6 +498,8 @@ type meta struct {
 	customFields  map[string]any // Additional custom metadata fields.
 	deltaValue    float64        // Represents the magnitude of change introduced by payload normalization or transformation.
 	deltaCnt      int            // Count of normalization or transformation operations performed on the payload.
+
+	idempotentReplay bool // True when the response was replayed by [IdempotencyMiddleware].
 }
 
 // header represents a structured header for API responses.

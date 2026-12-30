@@ -21,6 +21,7 @@
   - [Performance and object pooling](#usage-pooling)
   - [Scrubbing sensitive data](#usage-scrubbing)
   - [Gzip compression](#usage-gzip)
+  - [Idempotency-Key replay](#usage-idempotency)
   - [WorkerGroup / Pool: concurrent execution](#usage-workergroup)
   - [File system operations (`replify.FS`)](#usage-filesystem)
 - [API / Configuration Reference](#api-reference)
@@ -1726,6 +1727,25 @@ func ListUsers(rw http.ResponseWriter, r *http.Request) {
 | 12 KB body, new writer each time  | 132 µs  | 17 (814 KB/op) |
 
 The default path was measured against `developer` before the change: 22.5 µs and 638 allocs/op, 22.7 µs and 638 allocs/op after (within noise). `benchstat` was not available, so medians were computed directly.
+
+</details>
+
+<a id="usage-idempotency"></a>
+
+<details>
+<summary><strong>Idempotency-Key replay</strong></summary>
+
+`IdempotencyMiddleware` lets clients retry a `POST`, `PUT` or `PATCH` without repeating its side effects.
+
+```go
+// import "github.com/polarixa/replify/integrations/idempotency/memorystore" (or redisstore)
+store := memorystore.New(24 * time.Hour)
+mux.Handle("/api/v1/payments", replify.IdempotencyMiddleware(store)(paymentHandler))
+```
+
+A repeat of the same `Idempotency-Key` gets the stored response with `X-Idempotent-Replayed: true` and `meta.idempotent_replay: true`. A duplicate that arrives while the first is running gets `409`, a key reused with another body gets `422`, and `5xx` responses and panics are not stored.
+
+Keys are scoped by the `Authorization` header by default; set `WithIdempotencyScope` if you identify callers another way. See the [idempotency guide](docs/guides/idempotency.md) for options, the Redis adapter and limits.
 
 </details>
 

@@ -135,6 +135,7 @@ Runnable programs showing the public `replify` API. Each one is self-contained
 | 124 | release_rest_failed_deploy | bad archives publish nothing; staging is removed                                                                             | `go run ./examples/124_release_rest_failed_deploy`       |
 | 125 | release_rest_errors        | 401, 400, 404, 409 responses and removing releases                                                                           | `go run ./examples/125_release_rest_errors`              |
 | 126 | release_service_interface  | decorate and fake the deployment `Service` interface                                                                         | `go run ./examples/126_release_service_interface`        |
+| 127 | idempotency                | `IdempotencyMiddleware`: replay a retried POST, reject a reused key                                                          | `go run ./examples/127_idempotency`                      |
 
 Examples 39 to 42 and 58 to 67 share `examples/internal/exutil` (a development logger, a small SSE client parser and a raw-HTTP fetch helper for the gzip examples). It belongs to the
 examples, not to the replify API.
