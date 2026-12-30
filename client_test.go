@@ -120,7 +120,7 @@ func TestClient_NotEnvelope(t *testing.T) {
 	} {
 		resp, body := fakeResponse(payload)
 		got, r, err := Decode[clientUser](resp)
-		if !errors.Is(err, ErrNotEnvelope) || r == nil || r.StatusCode() != 502 || !r.IsError() || got.Name != "" {
+		if !errors.Is(err, ErrNotEnvelope) || r == nil || r.StatusCode() != 500 || !r.IsError() || got.Name != "" {
 			t.Errorf("%.40q: %v, %v", payload, r, err)
 			continue
 		}
@@ -128,10 +128,26 @@ func TestClient_NotEnvelope(t *testing.T) {
 			t.Errorf("%.40q: closed = %v, err = %v", payload, body.closed, err)
 		}
 	}
+	// No response, and a response without a Body or a status.
 	for _, resp := range []*http.Response{nil, {}} {
-		if r, err := UnwrapHTTP(resp); r == nil || r.StatusCode() != 502 || !errors.Is(err, ErrNotEnvelope) {
+		if r, err := UnwrapHTTP(resp); r == nil || r.StatusCode() != 500 || !errors.Is(err, ErrNotEnvelope) {
 			t.Errorf("UnwrapHTTP(%v) = %v, %v", resp, r, err)
 		}
+		if _, r, err := Decode[clientUser](resp); r == nil || !errors.Is(err, ErrNotEnvelope) {
+			t.Errorf("Decode(%v) = %v, %v", resp, r, err)
+		}
+		if _, _, r, err := DecodeOr[clientUser, clientProblem](resp); r == nil || !errors.Is(err, ErrNotEnvelope) {
+			t.Errorf("DecodeOr(%v) = %v, %v", resp, r, err)
+		}
+	}
+}
+
+func TestClient_BodyAtLimit(t *testing.T) {
+	const head, tail = `{"status_code":200,"data":"`, `"}`
+	resp, _ := fakeResponse(head + strings.Repeat("a", maxEnvelopeBytes-len(head)-len(tail)) + tail)
+	got, _, err := Decode[string](resp)
+	if err != nil || len(got) != maxEnvelopeBytes-len(head)-len(tail) {
+		t.Errorf("%d bytes, %v", len(got), err)
 	}
 }
 
@@ -336,11 +352,13 @@ func TestClient_FailureResponse(t *testing.T) {
 		body            io.Reader
 		code            ReasonCode
 	}{
-		{200, 502, strings.NewReader("<html>secret</html>"), ReasonCodeDependencyInvalidResponse},
-		{302, 502, strings.NewReader(""), ReasonCodeDependencyInvalidResponse},
+		{0, 500, strings.NewReader("secret"), ReasonCodeDependencyInvalidResponse},
+		{200, 500, strings.NewReader("<html>secret</html>"), ReasonCodeDependencyInvalidResponse},
+		{204, 500, strings.NewReader(""), ReasonCodeDependencyInvalidResponse},
+		{302, 302, strings.NewReader(""), ReasonCodeDependencyInvalidResponse},
 		{404, 404, strings.NewReader("secret"), ReasonCodeDependencyInvalidResponse},
 		{503, 503, strings.NewReader(`{"secret":1}`), ReasonCodeDependencyInvalidResponse},
-		{200, 502, errorReader{boom}, ReasonCodeDependencyFailed},
+		{200, 500, errorReader{boom}, ReasonCodeDependencyFailed},
 		{504, 504, errorReader{boom}, ReasonCodeDependencyFailed},
 	} {
 		resp := &http.Response{StatusCode: c.transport, Body: io.NopCloser(c.body)}

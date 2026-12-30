@@ -224,7 +224,12 @@ func decodeBody[V any](data json.RawMessage) (V, error) {
 // unwrapCast returns the response for a call that got no envelope. As in
 // [fsFail], err is kept for server code and its text is not serialized.
 func unwrapCast(response *http.Response, message string, code ReasonCode, err error) *R {
-	status := response.StatusCode
+	var status int
+	if response == nil {
+		status = InternalServerError.Code()
+	} else {
+		status = response.StatusCode
+	}
 	header := Header().WithCode(status).WithText(http.StatusText(status))
 	fingerprint := NewFingerprint(code.String(), "replify.unwrap", "client.go", 0)
 	w := New().
