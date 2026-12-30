@@ -9,24 +9,29 @@ import (
 	"net/http"
 )
 
-// maxEnvelopeBytes bounds how much of a response body is read into memory.
-const maxEnvelopeBytes = 32 << 20
+// The maximum bytes of the responses for a call that got a response body
+const (
+	// maxEnvelopeBytes bounds how much of a response body is read into memory.
+	maxEnvelopeBytes = 32 << 20
 
-// maxPreallocBytes bounds the buffer that is sized from Content-Length, which
-// the server chooses, before anything is read.
-const maxPreallocBytes = 4 << 20
+	// maxPreallocBytes bounds the buffer that is sized from Content-Length, which
+	// the server chooses, before anything is read.
+	maxPreallocBytes = 4 << 20
+)
 
 // The messages of the responses for a call that got no envelope.
 const (
-	msgNotEnvelope = "response is not a replify envelope"
-	msgUnreadable  = "cannot read the response"
+	defaultMessageNotEnvelope = "response is not a replify envelope"
+	defaultMessageUnreadable  = "cannot read the response"
 )
 
-var errBodyTooLarge = errors.New("body exceeds the limit")
+var (
+	errBodyTooLarge = errors.New("body exceeds the limit")
 
-// ErrNotEnvelope reports that no replify envelope was received: the response or
-// its Body is missing, the Body cannot be read, or it holds something else.
-var ErrNotEnvelope = errors.New("replify: response is not a replify envelope")
+	// ErrNotEnvelope reports that no replify envelope was received: the response or
+	// its Body is missing, the Body cannot be read, or it holds something else.
+	ErrNotEnvelope = errors.New("replify: response is not a replify envelope")
+)
 
 // UnwrapHTTP reads and closes the body of response and parses the replify
 // envelope in it, as [UnwrapJSON] does.
@@ -154,111 +159,16 @@ func DecodeOr[T, E any](response *http.Response) (T, E, *R, error) {
 		return value, failure, w, err
 	}
 	if w.IsSuccess() {
-		value, err = decodeData[T](data)
+		value, err = decodeBody[T](data)
 		return value, failure, w, err
 	}
 
 	err = fmt.Errorf("replify: response has status %d: %s", w.StatusCode(), w.Message())
-	failure, decodeErr := decodeData[E](data)
+	failure, decodeErr := decodeBody[E](data)
 	if decodeErr != nil {
 		err = fmt.Errorf("%w; %w", err, decodeErr)
 	}
 	return value, failure, w, err
-}
-
-// decodeData decodes the "data" field of an envelope into a V. It returns the
-// zero V if there is no data, or with an error.
-func decodeData[V any](data json.RawMessage) (V, error) {
-	var value, zero V
-	if len(data) == 0 {
-		return zero, nil
-	}
-	if err := json.Unmarshal(data, &value); err != nil {
-		// Unmarshal can fill part of a value before it fails.
-		return zero, fmt.Errorf("replify: decode response data: %w", err)
-	}
-	return value, nil
-}
-
-// unwrap is the common part of [UnwrapHTTP] and [DecodeOr]. It returns the
-// response, which is never nil, and the "data" field exactly as it was received.
-// "data" is nil if the envelope has none or the error is not nil.
-func unwrap(response *http.Response) (*R, json.RawMessage, error) {
-	if response == nil || response.Body == nil {
-		err := fmt.Errorf("%w: response has no body", ErrNotEnvelope)
-		return unwrapFail(response, msgUnreadable, ReasonCodeDependencyFailed, err), nil, err
-	}
-	// invalid is the outcome of a body that was read but is not an envelope.
-	invalid := func(err error) (*R, json.RawMessage, error) {
-		return unwrapFail(response, msgNotEnvelope, ReasonCodeDependencyInvalidResponse, err), nil, err
-	}
-	body, err := drainBody(response)
-	if errors.Is(err, errBodyTooLarge) {
-		return invalid(err)
-	}
-	if err != nil {
-		return unwrapFail(response, msgUnreadable, ReasonCodeDependencyFailed, err), nil, err
-	}
-
-	// UnwrapJSON repairs some invalid JSON and accepts any object, so the
-	// format is checked strictly first.
-	var fields map[string]json.RawMessage
-	if err := json.Unmarshal(body, &fields); err != nil {
-		return invalid(fmt.Errorf("%w: %w", ErrNotEnvelope, err))
-	}
-	var status int
-	if err := json.Unmarshal(fields["status_code"], &status); err != nil || status < 100 || status > 599 {
-		return invalid(fmt.Errorf("%w: no valid status_code", ErrNotEnvelope))
-	}
-
-	// UnwrapJSON decodes "data" and encodes it again into a string, which is
-	// most of its cost for a large response, and sorts its keys, which breaks
-	// signatures over structs. An object or an array is stored as the string
-	// received instead; the wrapper treats both alike.
-	data := fields["data"]
-	composite := len(data) > 0 && (data[0] == '{' || data[0] == '[')
-	envelope := body
-	if composite {
-		delete(fields, "data")
-		if envelope, err = json.Marshal(fields); err != nil {
-			return invalid(fmt.Errorf("%w: %w", ErrNotEnvelope, err))
-		}
-	}
-	w, err := UnwrapJSON(string(envelope))
-	if err != nil {
-		// The error of UnwrapJSON can quote the whole body.
-		return invalid(ErrNotEnvelope)
-	}
-	if composite {
-		w.data = string(data)
-	}
-	return w.ReplyPtr(), data, nil
-}
-
-// unwrapFail returns the response for a call that got no envelope. As in
-// [fsFail], err is kept for server code and its text is not serialized.
-func unwrapFail(response *http.Response, message string, code ReasonCode, err error) *R {
-	status, class := http.StatusBadGateway, "Server Error"
-	if response != nil && response.StatusCode >= http.StatusBadRequest && response.StatusCode <= 599 {
-		status = response.StatusCode
-		if status < http.StatusInternalServerError {
-			class = "Client Error"
-		}
-	}
-	w := New().
-		WithHeader(Header().WithCode(status).WithText(http.StatusText(status)).WithType(class)).
-		WithMessage(message).
-		WithReasonCode(code).
-		WithReasonCategory(CategoryDependencyExternalService)
-	w.errors = NewErrorAck(err)
-
-	// Set the issue here: the automatic one would copy the error text.
-	w.issue = newIssue().
-		WithID(NewIssueID()).
-		WithFingerprint(NewFingerprint(string(code), "replify.unwrap", "client.go", 0)).
-		WithMessage(message)
-	w.autoAdjust()
-	return w.ReplyPtr()
 }
 
 // drainBody reads the body of response, closes it and replaces it with a reader
@@ -296,6 +206,94 @@ func drainBody(response *http.Response) ([]byte, error) {
 	}
 	response.Body = io.NopCloser(replay)
 	return body, err
+}
+
+// decodeBody decodes the "data" field of an envelope into a V. It returns the
+// zero V if there is no data, or with an error.
+func decodeBody[V any](data json.RawMessage) (V, error) {
+	var value, zero V
+	if len(data) == 0 {
+		return zero, nil
+	}
+	if err := json.Unmarshal(data, &value); err != nil {
+		return zero, fmt.Errorf("replify: decode response data: %w", err)
+	}
+	return value, nil
+}
+
+// unwrapCast returns the response for a call that got no envelope. As in
+// [fsFail], err is kept for server code and its text is not serialized.
+func unwrapCast(response *http.Response, message string, code ReasonCode, err error) *R {
+	status := response.StatusCode
+	header := Header().WithCode(status).WithText(http.StatusText(status))
+	fingerprint := NewFingerprint(code.String(), "replify.unwrap", "client.go", 0)
+	w := New().
+		WithHeader(header).
+		WithMessage(message).
+		WithReasonCode(code).
+		WithReasonCategory(CategoryDependencyExternalService)
+	w.errors = NewErrorAck(err)
+	w.issue = newIssue().
+		WithID(NewIssueID()).
+		WithFingerprint(fingerprint).
+		WithMessage(message)
+	w.autoAdjust()
+	return w.ReplyPtr()
+}
+
+// unwrap is the common part of [UnwrapHTTP] and [DecodeOr]. It returns the
+// response, which is never nil, and the "data" field exactly as it was received.
+// "data" is nil if the envelope has none or the error is not nil.
+func unwrap(response *http.Response) (*R, json.RawMessage, error) {
+	if response == nil || response.Body == nil {
+		err := fmt.Errorf("%w: response has no body", ErrNotEnvelope)
+		return unwrapCast(response, defaultMessageUnreadable, ReasonCodeDependencyFailed, err), nil, err
+	}
+	// invalid is the outcome of a body that was read but is not an envelope.
+	invalid := func(err error) (*R, json.RawMessage, error) {
+		return unwrapCast(response, defaultMessageNotEnvelope, ReasonCodeDependencyInvalidResponse, err), nil, err
+	}
+	body, err := drainBody(response)
+	if errors.Is(err, errBodyTooLarge) {
+		return invalid(err)
+	}
+	if err != nil {
+		return unwrapCast(response, defaultMessageUnreadable, ReasonCodeDependencyFailed, err), nil, err
+	}
+
+	// UnwrapJSON repairs some invalid JSON and accepts any object, so the
+	// format is checked strictly first.
+	var fields map[string]json.RawMessage
+	if err := json.Unmarshal(body, &fields); err != nil {
+		return invalid(fmt.Errorf("%w: %w", ErrNotEnvelope, err))
+	}
+	var status int
+	if err := json.Unmarshal(fields["status_code"], &status); err != nil || status < 100 || status > 599 {
+		return invalid(fmt.Errorf("%w: no valid status_code", ErrNotEnvelope))
+	}
+
+	// UnwrapJSON decodes "data" and encodes it again into a string, which is
+	// most of its cost for a large response, and sorts its keys, which breaks
+	// signatures over structs. An object or an array is stored as the string
+	// received instead; the wrapper treats both alike.
+	data := fields["data"]
+	composite := len(data) > 0 && (data[0] == '{' || data[0] == '[')
+	envelope := body
+	if composite {
+		delete(fields, "data")
+		if envelope, err = json.Marshal(fields); err != nil {
+			return invalid(fmt.Errorf("%w: %w", ErrNotEnvelope, err))
+		}
+	}
+	w, err := UnwrapJSON(string(envelope))
+	if err != nil {
+		// The error of UnwrapJSON can quote the whole body.
+		return invalid(ErrNotEnvelope)
+	}
+	if composite {
+		w.data = string(data)
+	}
+	return w.ReplyPtr(), data, nil
 }
 
 // errorReader fails every read with err.
